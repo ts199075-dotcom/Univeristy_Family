@@ -1,0 +1,678 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCompositeId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 256 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function hasUserDoc(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Service Secretary (Admin) check: explicit admins doc, verified bootstrap email, or approved secretary role
+    function isSecretary() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'ts199075@gmail.com' && request.auth.token.email_verified == true) ||
+        (hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).role == 'secretary' && getUserDoc(request.auth.uid).status == 'approved')
+      );
+    }
+
+    function isApprovedMember() {
+      return isSignedIn() && (
+        isSecretary() ||
+        (hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).status == 'approved')
+      );
+    }
+
+    function isApprovedServant() {
+      return isApprovedMember() && hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).role == 'servant';
+    }
+
+    function hasPerm(permKey) {
+      return isSecretary() || (
+        isApprovedMember() &&
+        exists(/databases/$(database)/documents/permissions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/permissions/$(request.auth.uid)).data[permKey] == true
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'role', 'category', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'role', 'category', 'status', 'academicYear', 'assignedServantId', 'photoUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.role in ['secretary', 'servant', 'student', 'graduate'] &&
+        data.category in ['secretary', 'servant', 'student', 'graduate'] &&
+        data.status in ['pending', 'approved', 'rejected', 'suspended'] &&
+        (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+        (!('assignedServantId' in data) || (data.assignedServantId is string && data.assignedServantId.size() <= 128)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'birthday', 'confessionFather', 'serviceNotes', 'fcmToken', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('birthday' in data) || (data.birthday is string && data.birthday.size() <= 20)) &&
+        (!('confessionFather' in data) || (data.confessionFather is string && data.confessionFather.size() <= 120)) &&
+        (!('serviceNotes' in data) || (data.serviceNotes is string && data.serviceNotes.size() <= 1000)) &&
+        (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'requestedRole', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'requestedRole', 'academicYear', 'birthday', 'confessionFather', 'notes', 'status', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        data.requestedRole in ['servant', 'student', 'graduate'] &&
+        (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+        (!('birthday' in data) || (data.birthday is string && data.birthday.size() <= 20)) &&
+        (!('confessionFather' in data) || (data.confessionFather is string && data.confessionFather.size() <= 120)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidPermissionDoc(data) {
+      return data.keys().hasAll([
+          'uid', 'canCreateMeetings', 'canEditMeetings', 'canDeleteMeetingContent',
+          'canUploadFiles', 'canPublishAnnouncements', 'canManageAttendance',
+          'canAccessMemberInfo', 'canManageExams', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'canCreateMeetings', 'canEditMeetings', 'canDeleteMeetingContent',
+          'canUploadFiles', 'canPublishAnnouncements', 'canManageAttendance',
+          'canAccessMemberInfo', 'canManageExams', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.canCreateMeetings is bool &&
+        data.canEditMeetings is bool &&
+        data.canDeleteMeetingContent is bool &&
+        data.canUploadFiles is bool &&
+        data.canPublishAnnouncements is bool &&
+        data.canManageAttendance is bool &&
+        data.canAccessMemberInfo is bool &&
+        data.canManageExams is bool &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['id', 'label', 'yearNumber', 'startDate', 'endDate', 'archived', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'label', 'yearNumber', 'startDate', 'endDate', 'archived', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.label is string && data.label.size() >= 2 && data.label.size() <= 80 &&
+        data.yearNumber is int && data.yearNumber >= 2000 && data.yearNumber <= 2100 &&
+        data.startDate is string && data.startDate.size() <= 20 &&
+        data.endDate is string && data.endDate.size() <= 20 &&
+        data.archived is bool &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidMeeting(data) {
+      return data.keys().hasAll(['id', 'academicYearId', 'date', 'lessonTitle', 'attendanceFinalized', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'academicYearId', 'date', 'lessonTitle', 'lessonDescription', 'spiritualContent', 'announcements', 'notes', 'specialActivities', 'attendanceFinalized', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.academicYearId) &&
+        data.date is string && data.date.size() <= 20 &&
+        data.lessonTitle is string && data.lessonTitle.size() >= 1 && data.lessonTitle.size() <= 200 &&
+        (!('lessonDescription' in data) || (data.lessonDescription is string && data.lessonDescription.size() <= 1000)) &&
+        (!('spiritualContent' in data) || (data.spiritualContent is string && data.spiritualContent.size() <= 10000)) &&
+        (!('announcements' in data) || (data.announcements is string && data.announcements.size() <= 3000)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 3000)) &&
+        (!('specialActivities' in data) || (data.specialActivities is string && data.specialActivities.size() <= 3000)) &&
+        data.attendanceFinalized is bool &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidMeetingMedia(data) {
+      return data.keys().hasAll(['id', 'meetingId', 'type', 'title', 'url', 'isPublic', 'uploadedBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'meetingId', 'academicYearId', 'type', 'title', 'url', 'storagePath', 'mimeType', 'sizeBytes', 'isPublic', 'uploadedBy', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.meetingId) &&
+        (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 64)) &&
+        data.type in ['photo', 'video', 'pdf', 'document'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500)) &&
+        (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 120)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 104857600)) &&
+        data.isPublic is bool &&
+        data.uploadedBy is string && data.uploadedBy.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidPublicGalleryItem(data) {
+      return data.keys().hasAll(['id', 'title', 'album', 'url', 'published', 'publishedBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'album', 'dateLabel', 'url', 'published', 'publishedBy', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.album is string && data.album.size() >= 1 && data.album.size() <= 80 &&
+        (!('dateLabel' in data) || (data.dateLabel is string && data.dateLabel.size() <= 60)) &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 &&
+        data.published is bool &&
+        data.publishedBy is string && data.publishedBy.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll(['id', 'meetingId', 'academicYearId', 'meetingDate', 'memberId', 'present', 'recordedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'meetingId', 'academicYearId', 'meetingDate', 'memberId', 'memberName', 'present', 'recordedBy', 'updatedAt']) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.meetingId) &&
+        isValidId(data.academicYearId) &&
+        data.meetingDate is string && data.meetingDate.size() <= 20 &&
+        isValidId(data.memberId) &&
+        (!('memberName' in data) || (data.memberName is string && data.memberName.size() <= 120)) &&
+        data.present is bool &&
+        data.recordedBy is string && data.recordedBy.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidExam(data) {
+      return data.keys().hasAll(['id', 'title', 'academicYearId', 'startAt', 'endAt', 'durationMinutes', 'totalMarks', 'passingMarks', 'available', 'resultsPublished', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'instructions', 'academicYearId', 'startAt', 'endAt', 'durationMinutes', 'totalMarks', 'passingMarks', 'available', 'resultsPublished', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1500)) &&
+        (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 3000)) &&
+        isValidId(data.academicYearId) &&
+        data.startAt is string && data.startAt.size() <= 40 &&
+        data.endAt is string && data.endAt.size() <= 40 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 360 &&
+        data.totalMarks is number && data.totalMarks >= 1 && data.totalMarks <= 1000 &&
+        data.passingMarks is number && data.passingMarks >= 0 && data.passingMarks <= data.totalMarks &&
+        data.available is bool &&
+        data.resultsPublished is bool &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidExamQuestion(data) {
+      return data.keys().hasAll(['id', 'examId', 'order', 'type', 'prompt', 'marks']) &&
+        data.keys().hasOnly(['id', 'examId', 'order', 'type', 'prompt', 'options', 'correctOptionIndex', 'marks', 'explanation']) &&
+        isValidId(data.id) &&
+        isValidId(data.examId) &&
+        data.order is int && data.order >= 0 && data.order <= 500 &&
+        data.type in ['mcq', 'essay'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 2000 &&
+        (!('options' in data) || (data.options is list && data.options.size() <= 10 && (data.options.size() == 0 || data.options[0] is string))) &&
+        (!('correctOptionIndex' in data) || (data.correctOptionIndex is int && data.correctOptionIndex >= 0 && data.correctOptionIndex <= 9)) &&
+        data.marks is number && data.marks > 0 && data.marks <= 200 &&
+        (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 1000));
+    }
+
+    function isValidExamAttempt(data) {
+      return data.keys().hasAll(['id', 'examId', 'userId', 'status', 'violations', 'startedAtMs', 'expiresAtMs', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'examId', 'userId', 'userName', 'status', 'violations', 'startedAtMs', 'expiresAtMs', 'submittedAtMs', 'answers', 'serverReceipt', 'updatedAt']) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.examId) &&
+        isValidId(data.userId) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+        data.status in ['in_progress', 'submitted', 'locked'] &&
+        data.violations is int && data.violations >= 0 && data.violations <= 10 &&
+        data.startedAtMs is int &&
+        data.expiresAtMs is int &&
+        (!('submittedAtMs' in data) || data.submittedAtMs is int) &&
+        (!('answers' in data) || data.answers is map) &&
+        (!('serverReceipt' in data) || (data.serverReceipt is string && data.serverReceipt.size() <= 512)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidExamResult(data) {
+      return data.keys().hasAll(['id', 'examId', 'userId', 'mcqScore', 'essayScore', 'totalScore', 'maxMarks', 'passed', 'essayGraded', 'approved', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'examId', 'examTitle', 'userId', 'userName', 'mcqScore', 'essayScore', 'totalScore', 'maxMarks', 'passed', 'essayGraded', 'approved', 'gradedBy', 'updatedAt']) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.examId) &&
+        (!('examTitle' in data) || (data.examTitle is string && data.examTitle.size() <= 200)) &&
+        isValidId(data.userId) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+        data.mcqScore is number && data.mcqScore >= 0 &&
+        data.essayScore is number && data.essayScore >= 0 &&
+        data.totalScore is number && data.totalScore >= 0 &&
+        data.maxMarks is number && data.maxMarks > 0 &&
+        data.passed is bool &&
+        data.essayGraded is bool &&
+        data.approved is bool &&
+        (!('gradedBy' in data) || (data.gradedBy is string && data.gradedBy.size() <= 128)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientId', 'type', 'title', 'body', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'recipientId', 'senderId', 'senderName', 'type', 'title', 'body', 'read', 'dedupeKey', 'createdAt']) &&
+        isValidCompositeId(data.id) &&
+        isValidId(data.recipientId) &&
+        (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 128)) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
+        data.type in ['personal', 'announcement', 'registration', 'birthday', 'absence', 'exam'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+        data.read is bool &&
+        (!('dedupeKey' in data) || (data.dedupeKey is string && data.dedupeKey.size() <= 160)) &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id', 'senderId', 'recipientId', 'category', 'subject', 'body', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'senderId', 'senderName', 'recipientId', 'recipientName', 'category', 'subject', 'body', 'read', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.senderId) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
+        isValidId(data.recipientId) &&
+        (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 120)) &&
+        data.category in ['paragraph', 'participation', 'reminder', 'encouragement', 'responsibility'] &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 3000 &&
+        data.read is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'publishedBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'body', 'meetingId', 'publishedBy', 'publishedByName', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 3000 &&
+        (!('meetingId' in data) || (data.meetingId is string && data.meetingId.size() <= 128)) &&
+        isValidId(data.publishedBy) &&
+        (!('publishedByName' in data) || (data.publishedByName is string && data.publishedByName.size() <= 120)) &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'action', 'targetCollection', 'targetId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorId', 'actorName', 'action', 'targetCollection', 'targetId', 'details', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.targetCollection is string && data.targetCollection.size() >= 1 && data.targetCollection.size() <= 80 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 1000)) &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Connection validation probe
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Explicit admin registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isSecretary());
+      allow list: if isSecretary();
+      allow create, update, delete: if isSecretary();
+    }
+
+    // Users directory (no sensitive PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isOwner(userId) ||
+        isSecretary() ||
+        (isApprovedServant() && (existing().assignedServantId == request.auth.uid || hasPerm('canAccessMemberInfo')))
+      );
+      allow list: if isSecretary() ||
+        (isApprovedMember() && (
+          resource.data.uid == request.auth.uid ||
+          hasPerm('canAccessMemberInfo') ||
+          hasPerm('canManageAttendance') ||
+          (isApprovedServant() && resource.data.assignedServantId == request.auth.uid)
+        ));
+
+      // Self-signup can ONLY create a pending student/graduate/servant profile (never secretary or approved),
+      // EXCEPT the verified bootstrap email ts199075@gmail.com.
+      allow create: if isValidId(userId) && isSignedIn() && isValidUser(incoming()) && (
+        isSecretary() ||
+        (
+          isOwner(userId) &&
+          incoming().uid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().role in ['servant', 'student', 'graduate']
+        )
+      );
+
+      allow update: if isValidId(userId) && isSignedIn() && isValidUser(incoming()) && (
+        isSecretary() ||
+        (
+          isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().category == existing().category &&
+          incoming().status == existing().status &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'academicYear', 'photoUrl', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isValidId(userId) && isSecretary();
+
+      // Pillar 6: Split PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (
+          isOwner(userId) ||
+          isSecretary() ||
+          hasPerm('canAccessMemberInfo') ||
+          (isApprovedServant() && getUserDoc(userId).assignedServantId == request.auth.uid)
+        );
+        allow list: if isSecretary();
+        allow create: if isValidId(userId) && isValidId(docId) && isSignedIn() && isValidUserPrivateInfo(incoming()) && (
+          isSecretary() ||
+          (isOwner(userId) && incoming().uid == request.auth.uid)
+        );
+        allow update: if isValidId(userId) && isValidId(docId) && isSignedIn() && isValidUserPrivateInfo(incoming()) && (
+          isSecretary() ||
+          (
+            isOwner(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'birthday', 'confessionFather', 'serviceNotes', 'fcmToken', 'updatedAt'])
+          )
+        );
+        allow delete: if isValidId(userId) && isValidId(docId) && isSecretary();
+      }
+    }
+
+    // Registration Requests
+    match /registrationRequests/{requestId} {
+      allow get: if isValidId(requestId) && (isOwner(requestId) || isSecretary());
+      allow list: if isSecretary() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(requestId) && isSignedIn() && isValidRegistrationRequest(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        requestId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().requestedRole in ['servant', 'student', 'graduate'];
+      allow update: if isValidId(requestId) && isSecretary() && isValidRegistrationRequest(incoming());
+      allow delete: if isValidId(requestId) && isSecretary();
+    }
+
+    // Granular Permissions
+    match /permissions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSecretary());
+      allow list: if isSecretary();
+      allow create, update, delete: if isValidId(userId) && isSecretary() && (request.method == 'delete' || isValidPermissionDoc(incoming()));
+    }
+
+    // Academic Years (Archive integrity: only secretary can archive/edit, never auto-deleted)
+    match /academicYears/{yearId} {
+      allow get: if isValidId(yearId) && isApprovedMember();
+      allow list: if isApprovedMember();
+      allow create, update: if isValidId(yearId) && isSecretary() && isValidAcademicYear(incoming());
+      allow delete: if isValidId(yearId) && isSecretary();
+    }
+
+    // Meetings (Private to approved members only)
+    match /meetings/{meetingId} {
+      allow get: if isValidId(meetingId) && isApprovedMember();
+      allow list: if isApprovedMember();
+      allow create: if isValidId(meetingId) && isValidMeeting(incoming()) &&
+        exists(/databases/$(database)/documents/academicYears/$(incoming().academicYearId)) &&
+        (isSecretary() || hasPerm('canCreateMeetings'));
+      allow update: if isValidId(meetingId) && isValidMeeting(incoming()) && (
+        isSecretary() ||
+        (hasPerm('canEditMeetings') &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lessonTitle', 'lessonDescription', 'spiritualContent',
+            'announcements', 'notes', 'specialActivities', 'attendanceFinalized',
+            'updatedBy', 'updatedAt'
+          ]))
+      );
+      allow delete: if isValidId(meetingId) && (isSecretary() || hasPerm('canDeleteMeetingContent'));
+    }
+
+    // Private Meeting Media (Never accessible publicly or to pending accounts)
+    match /meetingMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && isApprovedMember();
+      allow list: if isApprovedMember();
+      allow create: if isValidId(mediaId) && isValidMeetingMedia(incoming()) &&
+        exists(/databases/$(database)/documents/meetings/$(incoming().meetingId)) &&
+        (isSecretary() || hasPerm('canUploadFiles') || hasPerm('canEditMeetings')) &&
+        incoming().uploadedBy == request.auth.uid;
+      allow update: if isValidId(mediaId) && isValidMeetingMedia(incoming()) && (isSecretary() || hasPerm('canEditMeetings'));
+      allow delete: if isValidId(mediaId) && (isSecretary() || hasPerm('canDeleteMeetingContent'));
+    }
+
+    // Public Photo Gallery (Strictly published == true for public visitors)
+    match /publicGallery/{photoId} {
+      allow get: if isValidId(photoId) && (existing().published == true || isSecretary());
+      allow list: if resource.data.published == true || isSecretary();
+      allow create, update: if isValidId(photoId) && isSecretary() && isValidPublicGalleryItem(incoming());
+      allow delete: if isValidId(photoId) && isSecretary();
+    }
+
+    // Attendance Records
+    match /attendance/{recordId} {
+      allow get: if isValidCompositeId(recordId) && (
+        isSecretary() ||
+        hasPerm('canManageAttendance') ||
+        (isApprovedMember() && existing().memberId == request.auth.uid)
+      );
+      allow list: if isSecretary() ||
+        hasPerm('canManageAttendance') ||
+        (isApprovedMember() && resource.data.memberId == request.auth.uid);
+      allow create, update: if isValidCompositeId(recordId) && isValidAttendanceRecord(incoming()) &&
+        exists(/databases/$(database)/documents/meetings/$(incoming().meetingId)) &&
+        (isSecretary() || hasPerm('canManageAttendance')) &&
+        incoming().recordedBy == request.auth.uid;
+      allow delete: if isValidCompositeId(recordId) && isSecretary();
+    }
+
+    // Examinations
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && (
+        isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && existing().available == true)
+      );
+      allow list: if isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && resource.data.available == true);
+      allow create, update: if isValidId(examId) && isValidExam(incoming()) && (isSecretary() || hasPerm('canManageExams'));
+      allow delete: if isValidId(examId) && isSecretary();
+    }
+
+    // Exam Questions
+    match /examQuestions/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && exists(/databases/$(database)/documents/exams/$(existing().examId)) &&
+          get(/databases/$(database)/documents/exams/$(existing().examId)).data.available == true)
+      );
+      allow list: if isSecretary() || hasPerm('canManageExams') || isApprovedMember();
+      allow create, update: if isValidId(questionId) && isValidExamQuestion(incoming()) &&
+        exists(/databases/$(database)/documents/exams/$(incoming().examId)) &&
+        (isSecretary() || hasPerm('canManageExams'));
+      allow delete: if isValidId(questionId) && (isSecretary() || hasPerm('canManageExams'));
+    }
+
+    // Exam Attempts (Strict ownership + Terminal Lock enforcement)
+    match /examAttempts/{attemptId} {
+      allow get: if isValidCompositeId(attemptId) && (
+        isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && existing().userId == request.auth.uid)
+      );
+      allow list: if isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidCompositeId(attemptId) && isApprovedMember() && isValidExamAttempt(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        attemptId == (incoming().examId + '_' + request.auth.uid) &&
+        incoming().status == 'in_progress' &&
+        incoming().violations == 0 &&
+        exists(/databases/$(database)/documents/exams/$(incoming().examId)) &&
+        get(/databases/$(database)/documents/exams/$(incoming().examId)).data.available == true;
+
+      allow update: if isValidCompositeId(attemptId) && isValidExamAttempt(incoming()) && (
+        isSecretary() ||
+        (
+          isApprovedMember() &&
+          existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().examId == existing().examId &&
+          incoming().startedAtMs == existing().startedAtMs &&
+          incoming().expiresAtMs == existing().expiresAtMs &&
+          // Terminal State Locking: NEVER allow updates once submitted or locked!
+          existing().status == 'in_progress' &&
+          incoming().violations >= existing().violations &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'violations', 'status', 'submittedAtMs', 'serverReceipt', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isValidCompositeId(attemptId) && isSecretary();
+    }
+
+    // Exam Results (Students only see their own approved results)
+    match /examResults/{resultId} {
+      allow get: if isValidCompositeId(resultId) && (
+        isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && existing().userId == request.auth.uid && existing().approved == true)
+      );
+      allow list: if isSecretary() ||
+        hasPerm('canManageExams') ||
+        (isApprovedMember() && resource.data.userId == request.auth.uid && resource.data.approved == true);
+
+      allow create: if isValidCompositeId(resultId) && isValidExamResult(incoming()) && (
+        isSecretary() ||
+        hasPerm('canManageExams') ||
+        (
+          isApprovedMember() &&
+          incoming().userId == request.auth.uid &&
+          incoming().approved == false &&
+          incoming().essayGraded == false
+        )
+      );
+
+      allow update: if isValidCompositeId(resultId) && isValidExamResult(incoming()) && (
+        isSecretary() ||
+        (
+          hasPerm('canManageExams') &&
+          incoming().approved == existing().approved &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['essayScore', 'totalScore', 'passed', 'essayGraded', 'gradedBy', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isValidCompositeId(resultId) && isSecretary();
+    }
+
+    // Notifications (Targeted per user)
+    match /notifications/{notificationId} {
+      allow get: if isValidCompositeId(notificationId) && (
+        isSecretary() ||
+        (isSignedIn() && existing().recipientId == request.auth.uid)
+      );
+      allow list: if isSecretary() || (isSignedIn() && resource.data.recipientId == request.auth.uid);
+      allow create: if isValidCompositeId(notificationId) && isValidNotification(incoming()) && (
+        isSecretary() ||
+        isApprovedServant() ||
+        hasPerm('canManageAttendance') ||
+        hasPerm('canPublishAnnouncements')
+      );
+      allow update: if isValidCompositeId(notificationId) && isValidNotification(incoming()) && (
+        isSecretary() ||
+        (isSignedIn() && existing().recipientId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+      );
+      allow delete: if isValidCompositeId(notificationId) && isSecretary();
+    }
+
+    // Personal Messages (Servants & Secretary to members)
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && (
+        isSecretary() ||
+        (isApprovedMember() && (existing().recipientId == request.auth.uid || existing().senderId == request.auth.uid))
+      );
+      allow list: if isSecretary() || (isApprovedMember() && (resource.data.recipientId == request.auth.uid || resource.data.senderId == request.auth.uid));
+      allow create: if isValidId(messageId) && isValidMessage(incoming()) &&
+        incoming().senderId == request.auth.uid &&
+        (isSecretary() || isApprovedServant());
+      allow update: if isValidId(messageId) && isValidMessage(incoming()) && (
+        isSecretary() ||
+        (isApprovedMember() && existing().recipientId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+      );
+      allow delete: if isValidId(messageId) && isSecretary();
+    }
+
+    // Announcements
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && isApprovedMember();
+      allow list: if isApprovedMember();
+      allow create, update: if isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+        (isSecretary() || hasPerm('canPublishAnnouncements'));
+      allow delete: if isValidId(announcementId) && (isSecretary() || hasPerm('canDeleteMeetingContent'));
+    }
+
+    // Activity Logs (Strictly Secretary read, approved actors can append trace logs)
+    match /activityLogs/{logId} {
+      allow get, list: if isSecretary();
+      allow create: if isValidId(logId) && isValidActivityLog(incoming()) &&
+        isApprovedMember() &&
+        incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

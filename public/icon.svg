@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#6D1D3A" />
+      <stop offset="55%" stop-color="#2D0C1C" />
+      <stop offset="100%" stop-color="#0E0812" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="45%" stop-color="#F5B749" />
+      <stop offset="100%" stop-color="#B4691E" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="196" fill="none" stroke="url(#gold)" stroke-width="4" opacity="0.32" />
+  <circle cx="256" cy="256" r="102" fill="none" stroke="url(#gold)" stroke-width="10" opacity="0.88" />
+  <!-- Ornate Coptic Cross -->
+  <rect x="234" y="106" width="44" height="300" rx="10" fill="url(#gold)" />
+  <rect x="122" y="218" width="268" height="44" rx="10" fill="url(#gold)" />
+  <!-- Trefoil Finials -->
+  <circle cx="256" cy="108" r="24" fill="url(#gold)" />
+  <circle cx="256" cy="404" r="24" fill="url(#gold)" />
+  <circle cx="124" cy="240" r="24" fill="url(#gold)" />
+  <circle cx="388" cy="240" r="24" fill="url(#gold)" />
+  <!-- Center Jewel -->
+  <circle cx="256" cy="240" r="26" fill="#9F1239" stroke="#FDE68A" stroke-width="6" />
+</svg>

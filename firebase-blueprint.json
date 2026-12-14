@@ -1,0 +1,410 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Core community member or servant account directory profile without sensitive PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["secretary", "servant", "student", "graduate"] },
+        "category": { "type": "string", "enum": ["secretary", "servant", "student", "graduate"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "suspended"] },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "assignedServantId": { "type": "string", "maxLength": 128 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "role", "category", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII profile (email, phone, birthday, confession father) restricted to owner, secretary, and authorized servants.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "birthday": { "type": "string", "maxLength": 20 },
+        "confessionFather": { "type": "string", "maxLength": 120 },
+        "serviceNotes": { "type": "string", "maxLength": 1000 },
+        "fcmToken": { "type": "string", "maxLength": 512 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit Service Secretary / Admin marker document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "RegistrationRequest": {
+      "title": "RegistrationRequest",
+      "description": "Pending membership or servant registration awaiting Secretary approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "requestedRole": { "type": "string", "enum": ["servant", "student", "graduate"] },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "birthday": { "type": "string", "maxLength": 20 },
+        "confessionFather": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "requestedRole", "status", "createdAt", "updatedAt"]
+    },
+    "PermissionDoc": {
+      "title": "PermissionDoc",
+      "description": "Granular feature permissions assigned by the Service Secretary to a servant or selected member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "canCreateMeetings": { "type": "boolean" },
+        "canEditMeetings": { "type": "boolean" },
+        "canDeleteMeetingContent": { "type": "boolean" },
+        "canUploadFiles": { "type": "boolean" },
+        "canPublishAnnouncements": { "type": "boolean" },
+        "canManageAttendance": { "type": "boolean" },
+        "canAccessMemberInfo": { "type": "boolean" },
+        "canManageExams": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "canCreateMeetings", "canEditMeetings", "canDeleteMeetingContent", "canUploadFiles", "canPublishAnnouncements", "canManageAttendance", "canAccessMemberInfo", "canManageExams", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Academic service year (e.g., 2026) with start/end dates and archive flag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "yearNumber": { "type": "integer" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "archived": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "yearNumber", "startDate", "endDate", "archived", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "A Friday meeting record belonging to an academic year.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "academicYearId": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 20 },
+        "lessonTitle": { "type": "string", "maxLength": 200 },
+        "lessonDescription": { "type": "string", "maxLength": 1000 },
+        "speakerName": { "type": "string", "maxLength": 120 },
+        "meetingTime": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 160 },
+        "bibleVerse": { "type": "string", "maxLength": 400 },
+        "hymns": { "type": "string", "maxLength": 2000 },
+        "spiritualContent": { "type": "string", "maxLength": 10000 },
+        "announcements": { "type": "string", "maxLength": 3000 },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "specialActivities": { "type": "string", "maxLength": 3000 },
+        "attendanceFinalized": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "academicYearId", "date", "lessonTitle", "attendanceFinalized", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MeetingMedia": {
+      "title": "MeetingMedia",
+      "description": "Private meeting media item (photo, video, PDF, or document).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["photo", "video", "pdf", "document"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "url": { "type": "string", "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "integer" },
+        "isPublic": { "type": "boolean" },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "meetingId", "type", "title", "url", "isPublic", "uploadedBy", "createdAt"]
+    },
+    "PublicGalleryItem": {
+      "title": "PublicGalleryItem",
+      "description": "Explicitly approved public meeting photo visible on the public landing page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "album": { "type": "string", "maxLength": 80 },
+        "dateLabel": { "type": "string", "maxLength": 60 },
+        "url": { "type": "string", "maxLength": 2000 },
+        "published": { "type": "boolean" },
+        "publishedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "album", "url", "published", "publishedBy", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Unique attendance entry per meeting and member (${meetingId}_${memberId}).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 64 },
+        "meetingDate": { "type": "string", "maxLength": 20 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "present": { "type": "boolean" },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "meetingId", "academicYearId", "meetingDate", "memberId", "present", "recordedBy", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Online examination configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "instructions": { "type": "string", "maxLength": 3000 },
+        "academicYearId": { "type": "string", "maxLength": 64 },
+        "startAt": { "type": "string", "maxLength": 40 },
+        "endAt": { "type": "string", "maxLength": 40 },
+        "durationMinutes": { "type": "integer" },
+        "totalMarks": { "type": "number" },
+        "passingMarks": { "type": "number" },
+        "available": { "type": "boolean" },
+        "resultsPublished": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "academicYearId", "startAt", "endAt", "durationMinutes", "totalMarks", "passingMarks", "available", "resultsPublished", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ExamQuestion": {
+      "title": "ExamQuestion",
+      "description": "Question belonging to an exam (MCQ or Essay).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128 },
+        "order": { "type": "integer" },
+        "type": { "type": "string", "enum": ["mcq", "essay"] },
+        "prompt": { "type": "string", "maxLength": 2000 },
+        "options": { "type": "array" },
+        "correctOptionIndex": { "type": "integer" },
+        "marks": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "examId", "order", "type", "prompt", "marks"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Student exam attempt with anti-cheating violation counters and locked terminal state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "locked"] },
+        "violations": { "type": "integer" },
+        "startedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "submittedAtMs": { "type": "integer" },
+        "answers": { "type": "object" },
+        "serverReceipt": { "type": "string", "maxLength": 512 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "userId", "status", "violations", "startedAtMs", "expiresAtMs", "updatedAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Graded exam result for a student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "mcqScore": { "type": "number" },
+        "essayScore": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "essayGraded": { "type": "boolean" },
+        "approved": { "type": "boolean" },
+        "gradedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "userId", "mcqScore", "essayScore", "totalScore", "maxMarks", "passed", "essayGraded", "approved", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User-targeted notification (personal, absence, birthday, registration, exam, announcement).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["personal", "announcement", "registration", "birthday", "absence", "exam"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "read": { "type": "boolean" },
+        "dedupeKey": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "type", "title", "body", "read", "createdAt"]
+    },
+    "MessageItem": {
+      "title": "MessageItem",
+      "description": "Direct servant-to-member message for meeting responsibilities and encouragement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "recipientName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["paragraph", "participation", "reminder", "encouragement", "responsibility"] },
+        "subject": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 3000 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderId", "recipientId", "category", "subject", "body", "read", "createdAt"]
+    },
+    "AnnouncementItem": {
+      "title": "AnnouncementItem",
+      "description": "Community-wide or meeting announcement for approved members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 3000 },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "publishedBy": { "type": "string", "maxLength": 128 },
+        "publishedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "body", "publishedBy", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable administrative audit trail entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetCollection": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "action", "targetCollection", "targetId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User directory records (role, status, category, name)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII subcollection (email, phone, birthday, confession father)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Service Secretary admin marker documents."
+    },
+    "/registrationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/RegistrationRequest" },
+      "description": "Pending membership and servant approval requests."
+    },
+    "/permissions/{userId}": {
+      "schema": { "$ref": "#/entities/PermissionDoc" },
+      "description": "Granular permissions per servant or authorized member."
+    },
+    "/academicYears/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Academic years and historical archive states."
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "Friday meeting records organized by academic year."
+    },
+    "/meetingMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/MeetingMedia" },
+      "description": "Private meeting media (photos, videos, PDFs, documents)."
+    },
+    "/publicGallery/{photoId}": {
+      "schema": { "$ref": "#/entities/PublicGalleryItem" },
+      "description": "Explicitly approved public photos for the landing page gallery."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Unique attendance records per meeting and member."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Online examination definitions."
+    },
+    "/examQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/ExamQuestion" },
+      "description": "Examination questions (MCQ and Essay)."
+    },
+    "/examAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttempt" },
+      "description": "Student exam attempts with lock and violation state."
+    },
+    "/examResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Graded and secretary-approved examination results."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notifications targeted to specific recipients."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageItem" },
+      "description": "Personal messages from servants/secretary to members."
+    },
+    "/announcements/{announcementId}": {
+      "title": "AnnouncementItem",
+      "schema": { "$ref": "#/entities/AnnouncementItem" },
+      "description": "Community announcements."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit logs visible only to the Service Secretary."
+    }
+  }
+}

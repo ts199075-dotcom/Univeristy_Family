@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display-ar: 'Tajawal', 'Amiri', system-ui, sans-serif;
+    --font-serif-ar: 'Amiri', Georgia, serif;
+    --font-display-en: 'Playfair Display', Georgia, serif;
+    --font-sans-ar: 'Tajawal', system-ui, -apple-system, sans-serif;
+    --font-mono-num: 'JetBrains Mono', monospace;
+  }
+
+  html {
+    font-family: var(--font-sans-ar);
+    scroll-behavior: smooth;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  html.dark input,
+  html.dark select,
+  html.dark textarea {
+    color-scheme: dark;
+  }
+
+  html.dark option {
+    background-color: #15101C;
+    color: #F8F5F2;
+  }
+
+  .font-display-ar {
+    font-family: var(--font-display-ar);
+  }
+
+  .font-serif-ar {
+    font-family: var(--font-serif-ar);
+  }
+
+  .font-display-en {
+    font-family: var(--font-display-en);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono-num);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

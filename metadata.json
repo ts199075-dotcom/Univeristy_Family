@@ -1,0 +1,6 @@
+{
+  "name": "University Family - أسرة الجامعة",
+  "description": "منصة إدارة خدمة شباب الجامعة والخريجين بكنيسة رئيس الملائكة الجليل ميخائيل والأمير تادرس الشطبي — اللقاءات، الحضور، الامتحانات، المعرض، والتواصل الكنسي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
