@@ -45,7 +45,10 @@ export function ActivityLogAndSearchView({
         ? users.filter(
             (u) =>
               u.fullName.toLowerCase().includes(q) ||
-              (u.privateInfo?.email || '').toLowerCase().includes(q)
+              (u.privateInfo?.email || '').toLowerCase().includes(q) ||
+              (u.university || '').toLowerCase().includes(q) ||
+              (u.college || '').toLowerCase().includes(q) ||
+              (u.privateInfo?.jobTitle || '').toLowerCase().includes(q)
           )
         : [],
       meetings: meetings.filter(

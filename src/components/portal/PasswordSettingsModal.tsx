@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, KeyRound, X } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, KeyRound, Mail, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 
 export function PasswordSettingsModal({
@@ -9,10 +9,11 @@ export function PasswordSettingsModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const { firebaseUser, hasPasswordProvider, setOrChangePassword } = useAuth();
+  const { firebaseUser, hasPasswordProvider, hasGoogleProvider, setOrChangePassword } = useAuth();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [useGoogleReauth, setUseGoogleReauth] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -36,17 +37,26 @@ export function PasswordSettingsModal({
 
     setSaving(true);
     try {
-      await setOrChangePassword(newPassword, hasPasswordProvider ? currentPassword : undefined);
+      await setOrChangePassword(
+        newPassword,
+        hasPasswordProvider && !useGoogleReauth ? currentPassword : undefined,
+        useGoogleReauth
+      );
       setSuccess(true);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setUseGoogleReauth(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes('auth/wrong-password') || msg.includes('auth/invalid-credential')) {
         setError('كلمة المرور الحالية غير صحيحة.');
       } else if (msg.includes('auth/requires-recent-login')) {
-        setError('يرجى تسجيل الخروج وإعادة الدخول أولاً لتحديث كلمة المرور.');
+        setError(
+          hasGoogleProvider
+            ? 'يرجى تفعيل خيار «التحقق عبر حساب Google» أدناه أو إعادة الدخول لتحديث كلمة المرور.'
+            : 'يرجى تسجيل الخروج وإعادة الدخول أولاً لتحديث كلمة المرور.'
+        );
       } else {
         setError(msg);
       }
@@ -104,7 +114,20 @@ export function PasswordSettingsModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            {hasPasswordProvider && (
+            {hasPasswordProvider && hasGoogleProvider && (
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-[#FAF8F5] dark:bg-[#1B1422] border border-[#E5DDD5] dark:border-[#32243A] text-xs text-[#1A1419] dark:text-stone-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useGoogleReauth}
+                  onChange={(e) => setUseGoogleReauth(e.target.checked)}
+                  className="rounded accent-[#6D1D3A]"
+                />
+                <Mail className="w-3.5 h-3.5 text-[#6D1D3A] dark:text-amber-400 shrink-0" />
+                <span>التحقق عبر حساب Google بدلاً من كلمة المرور الحالية</span>
+              </label>
+            )}
+
+            {hasPasswordProvider && !useGoogleReauth && (
               <div>
                 <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
                   كلمة المرور الحالية *

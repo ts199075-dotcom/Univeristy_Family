@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, Cake, CheckCheck, Megaphone, Send, Sparkles } from 'lucide-react';
+import { Bell, Cake, CheckCheck, Megaphone, Send, Sparkles, X } from 'lucide-react';
 import {
   AnnouncementItem,
   CombinedUser,
@@ -8,7 +8,7 @@ import {
   NotificationItem,
 } from '../../types/domain';
 import { useAuth } from '../../contexts/AuthContext';
-import { findUpcomingBirthdays } from '../../utils/birthdayLogic';
+import { calculateAgeFromBirthday, findUpcomingBirthdays } from '../../utils/birthdayLogic';
 import { formatArabicDateTime } from '../../utils/fridays';
 import {
   createNotification,
@@ -73,6 +73,7 @@ export function BirthdaysAndMessagingView({
   const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const upcomingBirthdays = useMemo(
     () => (canViewBirthdays ? findUpcomingBirthdays(users, new Date(), 30) : []),
@@ -87,6 +88,7 @@ export function BirthdaysAndMessagingView({
   const handleTriggerBirthdayAlerts = async () => {
     if (!profile || !canViewBirthdays) return;
     setBusy(true);
+    setErrorMsg('');
     try {
       const existingKeys = new Set(
         notifications.map((n) => n.dedupeKey).filter(Boolean) as string[]
@@ -123,6 +125,8 @@ export function BirthdaysAndMessagingView({
           : 'جميع إشعارات أعياد الميلاد القريبة مرسلة بالفعل.'
       );
       await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إرسال تذكيرات أعياد الميلاد.');
     } finally {
       setBusy(false);
     }
@@ -132,6 +136,7 @@ export function BirthdaysAndMessagingView({
     e.preventDefault();
     if (!profile || !recipientId || !msgSubject.trim() || !msgBody.trim()) return;
     setBusy(true);
+    setErrorMsg('');
     try {
       const recipient = users.find((u) => u.uid === recipientId);
       const id = makeId('msg');
@@ -158,6 +163,8 @@ export function BirthdaysAndMessagingView({
       setMsgBody('');
       setFeedback('تم إرسال الرسالة والإشعار بنجاح.');
       await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إرسال الرسالة.');
     } finally {
       setBusy(false);
     }
@@ -167,6 +174,7 @@ export function BirthdaysAndMessagingView({
     e.preventDefault();
     if (!profile || !annTitle.trim() || !annBody.trim()) return;
     setBusy(true);
+    setErrorMsg('');
     try {
       const id = makeId('ann');
       await saveAnnouncement({
@@ -188,6 +196,8 @@ export function BirthdaysAndMessagingView({
       setAnnBody('');
       setFeedback('تم نشر الإعلان العام لجميع أعضاء الأسرة.');
       await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر نشر الإعلان.');
     } finally {
       setBusy(false);
     }
@@ -210,17 +220,29 @@ export function BirthdaysAndMessagingView({
               type="button"
               disabled={busy}
               onClick={handleTriggerBirthdayAlerts}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap self-start"
+              className="btn-luxury group inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer whitespace-nowrap self-start"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-4 h-4 transition-transform duration-200 group-hover:scale-110" />
               <span>إرسال تذكيرات أعياد الميلاد القريبة</span>
             </button>
           )}
         </div>
 
         {feedback && (
-          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100">
-            {feedback}
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100 flex items-center justify-between">
+            <span>{feedback}</span>
+            <button type="button" onClick={() => setFeedback('')} className="cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-center justify-between">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -234,28 +256,32 @@ export function BirthdaysAndMessagingView({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {upcomingBirthdays.map((b) => (
-              <div
-                key={b.uid}
-                className={`p-5 rounded-2xl border ${
-                  b.isToday
-                    ? 'bg-[#FAF2EC] dark:bg-[#24192E] border-[#6D1D3A]/40 dark:border-amber-400/40'
-                    : 'bg-white dark:bg-[#140F1A] border-[#E5DDD5] dark:border-[#2C2033]'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <Cake className="w-5 h-5 text-[#B45309] dark:text-[#FBBF24]" />
-                  <span className="text-xs font-bold text-[#6D1D3A] dark:text-amber-400">
-                    {b.isToday ? 'اليوم 🎉' : `بعد ${b.daysUntil} يوم`}
-                  </span>
+            {upcomingBirthdays.map((b) => {
+              const currentAge = calculateAgeFromBirthday(b.birthday);
+              return (
+                <div
+                  key={b.uid}
+                  className={`card-elevated p-5 rounded-2xl border ${
+                    b.isToday
+                      ? 'bg-[#FAF2EC] dark:bg-[#24192E] border-[#6D1D3A]/40 dark:border-amber-400/40'
+                      : 'bg-white dark:bg-[#140F1A] border-[#E5DDD5] dark:border-[#2C2033]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <Cake className="w-5 h-5 text-[#B45309] dark:text-[#FBBF24]" />
+                    <span className="text-xs font-bold text-[#6D1D3A] dark:text-amber-400">
+                      {b.isToday ? 'اليوم 🎉' : `بعد ${b.daysUntil} يوم`}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-[#1A1419] dark:text-[#F8F5F2]">{b.fullName}</h3>
+                  <div className="text-xs text-[#5C5057] dark:text-[#B5A7B0] font-mono-num mt-1">
+                    {b.birthday}
+                    {currentAge !== undefined ? ` · العمر الحالي: ${currentAge}` : ''}
+                    {b.turningAge ? ` · يتم ${b.turningAge} سنة` : ''}
+                  </div>
                 </div>
-                <h3 className="text-base font-bold text-[#1A1419] dark:text-[#F8F5F2]">{b.fullName}</h3>
-                <div className="text-xs text-[#5C5057] dark:text-[#B5A7B0] font-mono-num mt-1">
-                  {b.birthday}
-                  {b.turningAge ? ` · يتم ${b.turningAge} سنة` : ''}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -277,8 +303,20 @@ export function BirthdaysAndMessagingView({
       </div>
 
       {feedback && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100">
-          {feedback}
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100 flex items-center justify-between">
+          <span>{feedback}</span>
+          <button type="button" onClick={() => setFeedback('')} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-center justify-between">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -298,17 +336,22 @@ export function BirthdaysAndMessagingView({
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
+                      setErrorMsg('');
                       try {
                         const res = await enableWebPushNotifications(
                           profile.uid,
                           privateInfo?.email || ''
                         );
                         setFeedback(res.message);
+                      } catch (err) {
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'تعذر تفعيل إشعارات المتصفح.'
+                        );
                       } finally {
                         setBusy(false);
                       }
                     }}
-                    className="px-2.5 py-1.5 rounded-lg border border-[#DFD5CA] dark:border-[#382843] bg-[#FAF8F5] dark:bg-[#1B1422] text-[11px] font-semibold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] cursor-pointer"
+                    className="btn-ghost-lift px-2.5 py-1.5 rounded-lg border border-[#DFD5CA] dark:border-[#382843] bg-[#FAF8F5] dark:bg-[#1B1422] text-[11px] font-semibold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] cursor-pointer"
                   >
                     تفعيل إشعارات المتصفح
                   </button>
@@ -363,8 +406,14 @@ export function BirthdaysAndMessagingView({
                           <button
                             type="button"
                             onClick={async () => {
-                              await markNotificationRead(n.id);
-                              await onRefresh();
+                              try {
+                                await markNotificationRead(n.id);
+                                await onRefresh();
+                              } catch (err) {
+                                setErrorMsg(
+                                  err instanceof Error ? err.message : 'تعذر تحديث حالة الإشعار.'
+                                );
+                              }
                             }}
                             title="تحديد كمقروء"
                             className="text-[#6D1D3A] dark:text-amber-400 hover:underline cursor-pointer"
@@ -412,8 +461,14 @@ export function BirthdaysAndMessagingView({
                         <button
                           type="button"
                           onClick={async () => {
-                            await markMessageRead(m.id);
-                            await onRefresh();
+                            try {
+                              await markMessageRead(m.id);
+                              await onRefresh();
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error ? err.message : 'تعذر تحديث حالة الرسالة.'
+                              );
+                            }
                           }}
                           className="text-[#6D1D3A] dark:text-amber-400 font-semibold hover:underline cursor-pointer"
                         >
@@ -482,7 +537,7 @@ export function BirthdaysAndMessagingView({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold transition-colors cursor-pointer"
+                className="btn-luxury w-full py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer"
               >
                 إرسال الرسالة
               </button>
@@ -517,7 +572,7 @@ export function BirthdaysAndMessagingView({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#09070C] text-xs font-bold transition-colors cursor-pointer"
+                className="btn-luxury w-full py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#09070C] text-xs font-bold cursor-pointer"
               >
                 نشر الإعلان
               </button>

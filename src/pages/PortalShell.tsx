@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   BookOpen,
@@ -47,7 +48,10 @@ import {
   fetchRegistrationRequests,
   fetchUserMessages,
   saveAcademicYear,
+  syncAutomaticBirthdayAlertsForSecretaries,
 } from '../services/firestoreService';
+import { getMsUntilNextCairoMidnight } from '../utils/birthdayLogic';
+import { showBrowserBirthdayNotification } from '../lib/fcm';
 import { DashboardOverview } from '../components/portal/DashboardOverview';
 import { UserManagementView } from '../components/portal/UserManagementView';
 import { MeetingsManagerView } from '../components/portal/MeetingsManagerView';
@@ -125,9 +129,14 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
       setMessages(msgList);
       setAnnouncements(annList);
 
-      if (canManageUsers || canManageAttendance || profile.role === 'servant') {
+      const canListAllUsers = canManageUsers || canManageAttendance;
+      if (canListAllUsers || profile.role === 'servant') {
         const uList = await fetchAllUsersWithPrivate(
-          isSecretary || hasPermission('canAccessMemberInfo')
+          canManageUsers,
+          {
+            canListAll: canListAllUsers,
+            servantUid: profile.role === 'servant' ? profile.uid : undefined,
+          }
         );
         setUsers(uList);
       } else {
@@ -209,9 +218,63 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
       items.push({ id: 'gallery_admin', label: 'إدارة صور الاجتماع', icon: Images });
       items.push({ id: 'audit', label: 'سجل متابعة الخدمة', icon: ShieldCheck });
     }
-    items.push({ id: 'search', label: 'البحث الشامل', icon: Search });
+    if (isSecretary || profile?.role === 'servant') {
+      items.push({ id: 'search', label: 'البحث الشامل', icon: Search });
+    }
     return items;
-  }, [isSecretary, canManageAttendance, hasPermission]);
+  }, [isSecretary, profile?.role, canManageAttendance, hasPermission]);
+
+  useEffect(() => {
+    if (activeTab === 'search' && !isSecretary && profile?.role !== 'servant') {
+      setActiveTab('overview');
+    }
+  }, [activeTab, isSecretary, profile?.role]);
+
+  // Automatic Cairo-midnight birthday notification dispatcher (runs immediately on portal load and schedules 12:00 AM Cairo timer)
+  const latestUsersRef = useRef<CombinedUser[]>([]);
+  const latestNotificationsRef = useRef<NotificationItem[]>([]);
+  latestUsersRef.current = users;
+  latestNotificationsRef.current = notifications;
+
+  useEffect(() => {
+    if (!profile || (!isSecretary && profile.role !== 'servant')) return;
+    if (users.length === 0) return;
+
+    let cancelled = false;
+    let timerId: number | undefined;
+
+    const runCheckAndScheduleNext = async () => {
+      if (cancelled) return;
+      try {
+        const created = await syncAutomaticBirthdayAlertsForSecretaries(
+          latestUsersRef.current,
+          profile,
+          latestNotificationsRef.current
+        );
+        if (created.length > 0 && isSecretary) {
+          const namesText = created.map((c) => c.memberName).join(' و ');
+          showBrowserBirthdayNotification(
+            'عيد ميلاد في أسرة الجامعة 🎂',
+            `النهارده عيد ميلاد ${namesText}`
+          );
+        }
+      } catch (err) {
+        console.warn('Auto birthday alert sync skipped:', err);
+      }
+
+      if (!cancelled) {
+        const delayMs = getMsUntilNextCairoMidnight();
+        timerId = window.setTimeout(runCheckAndScheduleNext, delayMs);
+      }
+    };
+
+    void runCheckAndScheduleNext();
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
+  }, [profile, isSecretary, users.length]);
 
   const activeNavLabel =
     navItems.find((n) => n.id === activeTab)?.label || 'لوحة التحكم';
@@ -245,14 +308,14 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                className={`group w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer ${
                   active
                     ? 'bg-[#9F1239] text-white font-bold shadow-sm border border-amber-300/25'
-                    : 'text-rose-100/80 hover:bg-white/8 hover:text-white'
+                    : 'text-rose-100/80 hover:bg-white/10 hover:text-white hover:-translate-x-0.5'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:scale-110" />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.id === 'messages' && unreadCount > 0 && (
@@ -269,7 +332,7 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
           <button
             type="button"
             onClick={() => setPwdModalOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-amber-200 hover:bg-white/8 hover:text-amber-100 cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-amber-200 hover:bg-white/10 hover:text-amber-100 hover:-translate-x-0.5 transition-all duration-150 cursor-pointer"
           >
             <KeyRound className="w-4 h-4" />
             <span>كلمة المرور</span>
@@ -277,7 +340,7 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
           <button
             type="button"
             onClick={onViewLanding}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-rose-100/80 hover:bg-white/8 hover:text-white cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-rose-100/80 hover:bg-white/10 hover:text-white hover:-translate-x-0.5 transition-all duration-150 cursor-pointer"
           >
             <Home className="w-4 h-4" />
             <span>الصفحة الرئيسية العامة</span>
@@ -285,7 +348,7 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
           <button
             type="button"
             onClick={() => logout()}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs text-rose-300 hover:bg-rose-500/15 hover:-translate-x-0.5 transition-all duration-150 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             <span>تسجيل الخروج</span>
@@ -393,19 +456,19 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
               onClick={() => setPwdModalOpen(true)}
               title="كلمة المرور"
               aria-label="إعدادات كلمة المرور"
-              className="p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] hover:bg-[#F2ECE6] dark:hover:bg-[#1F1729] cursor-pointer transition-colors"
+              className="btn-ghost-lift group p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] hover:bg-[#F2ECE6] dark:hover:bg-[#1F1729] cursor-pointer"
             >
-              <KeyRound className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400" />
+              <KeyRound className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400 transition-transform duration-150 group-hover:scale-110" />
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('messages')}
-              className="relative p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] hover:bg-[#F2ECE6] dark:hover:bg-[#1F1729] cursor-pointer transition-colors"
+              className="btn-ghost-lift group relative p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] hover:bg-[#F2ECE6] dark:hover:bg-[#1F1729] cursor-pointer"
               aria-label="الإشعارات"
             >
-              <Bell className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400" />
+              <Bell className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400 transition-transform duration-150 group-hover:scale-110" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -left-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-mono-num font-bold">
+                <span className="absolute -top-1 -left-1 px-1.5 py-0.5 leading-none rounded-full bg-rose-600 text-white text-[10px] font-mono-num font-bold">
                   {unreadCount}
                 </span>
               )}
@@ -427,90 +490,103 @@ export function PortalShell({ onViewLanding }: PortalShellProps) {
               </div>
             </div>
           ) : (
-            <>
-              {activeTab === 'overview' && (
-                <DashboardOverview
-                  users={users}
-                  requests={requests}
-                  years={years}
-                  meetings={meetings}
-                  attendance={attendance}
-                  exams={exams}
-                  results={results}
-                  notifications={notifications}
-                  announcements={announcements}
-                  logs={logs}
-                  onNavigateTab={setActiveTab}
-                />
-              )}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeTab === 'overview' && (
+                  <DashboardOverview
+                    users={users}
+                    requests={requests}
+                    years={years}
+                    meetings={meetings}
+                    attendance={attendance}
+                    exams={exams}
+                    results={results}
+                    notifications={notifications}
+                    announcements={announcements}
+                    logs={logs}
+                    onNavigateTab={setActiveTab}
+                  />
+                )}
 
-              {activeTab === 'users' && (
-                <UserManagementView
-                  users={users}
-                  requests={requests}
-                  permissionsMap={permissionsMap}
-                  onRefresh={loadPortalData}
-                />
-              )}
+                {activeTab === 'users' && (
+                  <UserManagementView
+                    users={users}
+                    requests={requests}
+                    permissionsMap={permissionsMap}
+                    onRefresh={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'meetings' && (
-                <MeetingsManagerView years={years} onRefreshGlobal={loadPortalData} />
-              )}
+                {activeTab === 'meetings' && (
+                  <MeetingsManagerView
+                    years={years}
+                    users={users}
+                    onRefreshGlobal={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'attendance' && (
-                <AttendanceView
-                  users={users}
-                  years={years}
-                  onRefreshGlobal={loadPortalData}
-                />
-              )}
+                {activeTab === 'attendance' && (
+                  <AttendanceView
+                    users={users}
+                    years={years}
+                    onRefreshGlobal={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'birthdays' && (
-                <BirthdaysAndMessagingView
-                  mode="birthdays"
-                  users={users}
-                  notifications={notifications}
-                  messages={messages}
-                  announcements={announcements}
-                  onRefresh={loadPortalData}
-                />
-              )}
+                {activeTab === 'birthdays' && (
+                  <BirthdaysAndMessagingView
+                    mode="birthdays"
+                    users={users}
+                    notifications={notifications}
+                    messages={messages}
+                    announcements={announcements}
+                    onRefresh={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'messages' && (
-                <BirthdaysAndMessagingView
-                  mode="messages"
-                  users={users}
-                  notifications={notifications}
-                  messages={messages}
-                  announcements={announcements}
-                  onRefresh={loadPortalData}
-                />
-              )}
+                {activeTab === 'messages' && (
+                  <BirthdaysAndMessagingView
+                    mode="messages"
+                    users={users}
+                    notifications={notifications}
+                    messages={messages}
+                    announcements={announcements}
+                    onRefresh={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'exams' && (
-                <ExamsSystemView
-                  exams={exams}
-                  results={results}
-                  years={years}
-                  onRefresh={loadPortalData}
-                />
-              )}
+                {activeTab === 'exams' && (
+                  <ExamsSystemView
+                    exams={exams}
+                    results={results}
+                    years={years}
+                    onRefresh={loadPortalData}
+                  />
+                )}
 
-              {activeTab === 'gallery_admin' && <PublicGalleryAdminView />}
+                {activeTab === 'gallery_admin' && <PublicGalleryAdminView />}
 
-              {(activeTab === 'search' || activeTab === 'audit') && (
-                <ActivityLogAndSearchView
-                  mode={activeTab}
-                  users={users}
-                  years={years}
-                  meetings={meetings}
-                  announcements={announcements}
-                  exams={exams}
-                  logs={logs}
-                  onNavigateTab={setActiveTab}
-                />
-              )}
-            </>
+                {((activeTab === 'search' && (isSecretary || profile?.role === 'servant')) ||
+                  activeTab === 'audit') && (
+                  <ActivityLogAndSearchView
+                    mode={activeTab === 'audit' ? 'audit' : 'search'}
+                    users={users}
+                    years={years}
+                    meetings={meetings}
+                    announcements={announcements}
+                    exams={exams}
+                    logs={logs}
+                    onNavigateTab={setActiveTab}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
           )}
         </main>
       </div>

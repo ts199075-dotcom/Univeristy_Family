@@ -16,6 +16,8 @@ const firebaseConfig = fs.existsSync(firebaseConfigPath)
   : { projectId: '' };
 
 const PROJECT_ID: string = firebaseConfig.projectId || '';
+const DATABASE_ID: string = firebaseConfig.firestoreDatabaseId || '(default)';
+const BOOTSTRAP_SECRETARY_EMAIL = 'ts199075@gmail.com';
 const PORT = Number(process.env.PORT) || 3000;
 const SIGNING_SECRET =
   process.env.EXAM_SIGNING_SECRET && process.env.EXAM_SIGNING_SECRET.length >= 16
@@ -103,6 +105,89 @@ async function verifyFirebaseBearerToken(authHeader?: string): Promise<VerifiedF
   }
 }
 
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+}
+
+interface CallerAccessProfile {
+  approved: boolean;
+  isSecretary: boolean;
+  isServant: boolean;
+  canUploadFiles: boolean;
+  canEditMeetings: boolean;
+}
+
+async function fetchCallerAccessProfile(
+  authHeader: string | undefined,
+  user: VerifiedFirebaseUser
+): Promise<CallerAccessProfile> {
+  // Verified bootstrap secretary email matches firestore.rules isSecretary()
+  if (
+    user.email?.toLowerCase() === BOOTSTRAP_SECRETARY_EMAIL &&
+    user.emailVerified
+  ) {
+    return {
+      approved: true,
+      isSecretary: true,
+      isServant: false,
+      canUploadFiles: true,
+      canEditMeetings: true,
+    };
+  }
+
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token || !PROJECT_ID) {
+    return {
+      approved: false,
+      isSecretary: false,
+      isServant: false,
+      canUploadFiles: false,
+      canEditMeetings: false,
+    };
+  }
+
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${DATABASE_ID}/documents`;
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const [userRes, permRes] = await Promise.all([
+    fetch(`${baseUrl}/users/${encodeURIComponent(user.uid)}`, { headers }).catch(() => null),
+    fetch(`${baseUrl}/permissions/${encodeURIComponent(user.uid)}`, { headers }).catch(() => null),
+  ]);
+
+  let role = '';
+  let status = '';
+  if (userRes && userRes.ok) {
+    const userJson = (await userRes.json()) as {
+      fields?: Record<string, FirestoreFieldValue>;
+    };
+    role = userJson.fields?.role?.stringValue || '';
+    status = userJson.fields?.status?.stringValue || '';
+  }
+
+  const approved = status === 'approved';
+  const isSecretary = approved && role === 'secretary';
+  const isServant = approved && role === 'servant';
+
+  let canUploadFiles = false;
+  let canEditMeetings = false;
+  if (approved && permRes && permRes.ok) {
+    const permJson = (await permRes.json()) as {
+      fields?: Record<string, FirestoreFieldValue>;
+    };
+    canUploadFiles = Boolean(permJson.fields?.canUploadFiles?.booleanValue);
+    canEditMeetings = Boolean(permJson.fields?.canEditMeetings?.booleanValue);
+  }
+
+  return {
+    approved,
+    isSecretary,
+    isServant,
+    canUploadFiles: isSecretary || isServant || canUploadFiles,
+    canEditMeetings: isSecretary || isServant || canEditMeetings,
+  };
+}
+
 function signExamReceipt(payload: object): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
   const sig = crypto.createHmac('sha256', SIGNING_SECRET).update(encoded).digest('base64url');
@@ -185,6 +270,12 @@ async function createServer() {
         return;
       }
 
+      const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+      if (!access.approved || (!access.canUploadFiles && !access.canEditMeetings)) {
+        res.status(403).json({ error: 'صلاحية رفع ملفات اللقاءات متاحة لأمين الخدمة والخدام المعتمدين فقط.' });
+        return;
+      }
+
       const rawMeetingId = String(req.headers['x-meeting-id'] || '').trim();
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(rawMeetingId)) {
         res.status(400).json({ error: 'معرف اللقاء غير صالح.' });
@@ -242,6 +333,74 @@ async function createServer() {
     }
   );
 
+  const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+
+  // Secretary-only Public Gallery Image Upload (from device / mobile)
+  app.post(
+    '/api/public-gallery-upload',
+    express.raw({ type: 'application/octet-stream', limit: '20mb' }),
+    async (req, res) => {
+      const user = await verifyFirebaseBearerToken(req.headers.authorization);
+      if (!user) {
+        res.status(401).json({ error: 'غير مصرح بالدخول. يرجى تسجيل الدخول أولاً.' });
+        return;
+      }
+
+      const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+      if (!access.approved || !access.isSecretary) {
+        res.status(403).json({ error: 'رفع صور المعرض العام متاح لأمين الخدمة فقط.' });
+        return;
+      }
+
+      let rawFileName = String(req.headers['x-file-name'] || 'photo.jpg');
+      try {
+        rawFileName = decodeURIComponent(rawFileName);
+      } catch {
+        // Ignore malformed header sequence
+      }
+      const baseName = path.basename(rawFileName);
+      const ext = path.extname(baseName).toLowerCase();
+      if (!ALLOWED_IMAGE_EXTS.has(ext)) {
+        res.status(400).json({ error: 'يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP, GIF).' });
+        return;
+      }
+
+      const bodyBuffer = req.body;
+      if (!Buffer.isBuffer(bodyBuffer) || bodyBuffer.length === 0) {
+        res.status(400).json({ error: 'لم يتم استلام بيانات الصورة.' });
+        return;
+      }
+      if (bodyBuffer.length > 20 * 1024 * 1024) {
+        res.status(413).json({ error: 'الحد الأقصى لحجم الصورة هو 20 ميجابايت.' });
+        return;
+      }
+
+      const stem = path
+        .basename(baseName, ext)
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 60) || 'photo';
+      const safeFile = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${stem}${ext}`;
+
+      const galleryDir = path.resolve(uploadsDir, 'gallery');
+      const targetPath = path.resolve(galleryDir, safeFile);
+      if (!targetPath.startsWith(uploadsDir + path.sep)) {
+        res.status(400).json({ error: 'مسار الملف غير صالح.' });
+        return;
+      }
+
+      fs.mkdirSync(galleryDir, { recursive: true });
+      fs.writeFileSync(targetPath, bodyBuffer);
+
+      const url = `/uploads/gallery/${safeFile}`;
+      res.json({
+        url,
+        storagePath: `local:${url}`,
+        sizeBytes: bodyBuffer.length,
+        uploadedBy: user.uid,
+      });
+    }
+  );
+
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -253,6 +412,12 @@ async function createServer() {
     const user = await verifyFirebaseBearerToken(req.headers.authorization);
     if (!user) {
       res.status(401).json({ error: 'غير مصرح بالدخول. يرجى تسجيل الدخول أولاً.' });
+      return;
+    }
+
+    const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+    if (!access.approved) {
+      res.status(403).json({ error: 'يجب اعتماد الحساب من أمين الخدمة قبل دخول الامتحانات.' });
       return;
     }
 
@@ -397,6 +562,11 @@ async function createServer() {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
+    const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+    if (!access.approved) {
+      res.status(403).json({ error: 'الحساب غير معتمد.' });
+      return;
+    }
     const { examId, answers } = req.body as {
       examId?: string;
       answers?: Record<string, string | number>;
@@ -431,6 +601,11 @@ async function createServer() {
     const user = await verifyFirebaseBearerToken(req.headers.authorization);
     if (!user) {
       res.status(401).json({ error: 'غير مصرح.' });
+      return;
+    }
+    const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+    if (!access.approved) {
+      res.status(403).json({ error: 'الحساب غير معتمد.' });
       return;
     }
     const { examId, answers, questions } = req.body as {
@@ -500,6 +675,11 @@ async function createServer() {
       res.status(401).json({ error: 'غير مصرح.' });
       return;
     }
+    const access = await fetchCallerAccessProfile(req.headers.authorization, user);
+    if (!access.approved) {
+      res.status(403).json({ error: 'الحساب غير معتمد.' });
+      return;
+    }
     const { examId, answers, questions } = req.body as {
       examId?: string;
       answers?: Record<string, string | number>;
@@ -545,6 +725,10 @@ async function createServer() {
       submittedAtMs: nowMs,
       serverReceipt: receipt,
     });
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'نقطة النهاية المطلوبة غير موجودة.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {

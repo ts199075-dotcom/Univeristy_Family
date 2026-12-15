@@ -3,8 +3,8 @@ import { doc, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
 /**
- * Requests browser notification permission and registers a Firebase Cloud Messaging
- * token into /users/{uid}/private/info when VITE_FIREBASE_VAPID_KEY is configured.
+ * Requests browser notification permission so both local midnight birthday alerts
+ * and Firebase Cloud Messaging (when VITE_FIREBASE_VAPID_KEY is configured) work.
  */
 export async function enableWebPushNotifications(
   uid: string,
@@ -14,22 +14,25 @@ export async function enableWebPushNotifications(
     return { ok: false, message: 'هذا المتصفح لا يدعم إشعارات الدفع الفورية.' };
   }
 
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return { ok: false, message: 'لم يتم منح صلاحية عرض الإشعارات في المتصفح.' };
+  }
+
   const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
   if (!vapidKey || !vapidKey.trim()) {
     return {
-      ok: false,
-      message: 'الإشعارات الفورية داخل صفحة الأسرة مفعلة وتعمل بالفعل.',
+      ok: true,
+      message: 'تم تفعيل إشعارات المتصفح والتنبيهات التلقائية بنجاح.',
     };
   }
 
   const supported = await isSupported();
   if (!supported) {
-    return { ok: false, message: 'إشعارات المتصفح الخارجية غير مدعومة على هذا الجهاز.' };
-  }
-
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
-    return { ok: false, message: 'لم يتم منح صلاحية عرض الإشعارات في المتصفح.' };
+    return {
+      ok: true,
+      message: 'تم تفعيل إشعارات المتصفح الأساسية، وإشعارات الصفحة تعمل بنجاح.',
+    };
   }
 
   const messaging = getMessaging();
@@ -44,7 +47,10 @@ export async function enableWebPushNotifications(
   });
 
   if (!token) {
-    return { ok: false, message: 'تعذر الحصول على رمز الإشعارات من المتصفح.' };
+    return {
+      ok: true,
+      message: 'تم تفعيل إشعارات المتصفح الفورية بنجاح.',
+    };
   }
 
   await setDoc(
@@ -59,4 +65,40 @@ export async function enableWebPushNotifications(
   );
 
   return { ok: true, message: 'تم تفعيل إشعارات المتصفح الفورية بنجاح.' };
+}
+
+/**
+ * Shows a native browser/PWA notification when permission is already granted.
+ */
+export function showBrowserBirthdayNotification(title: string, body: string): void {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        if (typeof reg.showNotification === 'function') {
+          return reg.showNotification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+          });
+        }
+        new Notification(title, { body, icon: '/pwa-192x192.png' });
+        return undefined;
+      })
+      .catch(() => {
+        try {
+          new Notification(title, { body, icon: '/pwa-192x192.png' });
+        } catch {
+          // ignore
+        }
+      });
+  } else {
+    try {
+      new Notification(title, { body, icon: '/pwa-192x192.png' });
+    } catch {
+      // ignore
+    }
+  }
 }

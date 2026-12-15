@@ -23,7 +23,7 @@ import {
   RegistrationRequest,
 } from '../../types/domain';
 import { useAuth } from '../../contexts/AuthContext';
-import { findUpcomingBirthdays } from '../../utils/birthdayLogic';
+import { findUpcomingBirthdays, getCairoDateParts } from '../../utils/birthdayLogic';
 import { formatArabicDate, formatArabicDateTime } from '../../utils/fridays';
 
 interface DashboardOverviewProps {
@@ -66,7 +66,7 @@ export function DashboardOverview({
     const attendanceRate =
       totalAttendance > 0 ? Math.round((presentAttendance / totalAttendance) * 100) : 0;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getCairoDateParts().dateStr;
     const upcomingMeetings = meetings
       .filter((m) => m.date >= todayStr)
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -76,6 +76,7 @@ export function DashboardOverview({
     return {
       totalApproved: approved.length,
       servants,
+      membersTotal: students + graduates,
       students,
       graduates,
       pendingCount,
@@ -148,36 +149,51 @@ export function DashboardOverview({
 
       {/* Role-Specific KPIs */}
       {isSecretary || profile?.role === 'servant' ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
           <button
             type="button"
             onClick={() => onNavigateTab(isSecretary ? 'users' : 'attendance')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
-              <span className="text-xs font-medium">إجمالي الأعضاء المعتمدين</span>
-              <Users className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400" />
+              <span className="text-xs font-medium">إجمالي الخدام</span>
+              <ShieldCheck className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400 transition-transform duration-200 group-hover:scale-110" />
             </div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
-              {stats.totalApproved}
+              {stats.servants}
             </div>
             <div className="mt-1 text-xs text-[#5C5057] dark:text-[#B5A7B0]">
-              <span>{stats.students} جامعة</span>
+              الخدام المعتمدون بالخدمة
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab(isSecretary ? 'users' : 'attendance')}
+            className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
+              <span className="text-xs font-medium">إجمالي المخدومين</span>
+              <Users className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400 transition-transform duration-200 group-hover:scale-110" />
+            </div>
+            <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
+              {stats.membersTotal}
+            </div>
+            <div className="mt-1 text-xs text-[#5C5057] dark:text-[#B5A7B0]">
+              <span>{stats.students} شاب جامعة</span>
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{stats.graduates} خريج</span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{stats.servants} خادم</span>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigateTab('attendance')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
               <span className="text-xs font-medium">متوسط نسبة الحضور</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 transition-transform duration-200 group-hover:scale-110" />
             </div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
               {stats.attendanceRate}%
@@ -191,11 +207,11 @@ export function DashboardOverview({
             <button
               type="button"
               onClick={() => onNavigateTab('users')}
-              className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+              className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
             >
               <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
                 <span className="text-xs font-medium">طلبات انضمام معلقة</span>
-                <Clock className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" />
+                <Clock className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24] transition-transform duration-200 group-hover:scale-110" />
               </div>
               <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
                 {stats.pendingCount}
@@ -208,11 +224,11 @@ export function DashboardOverview({
             <button
               type="button"
               onClick={() => onNavigateTab('meetings')}
-              className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+              className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
             >
               <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
                 <span className="text-xs font-medium">اللقاءات المسجلة</span>
-                <Calendar className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400" />
+                <Calendar className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400 transition-transform duration-200 group-hover:scale-110" />
               </div>
               <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
                 {meetings.length}
@@ -226,11 +242,11 @@ export function DashboardOverview({
           <button
             type="button"
             onClick={() => onNavigateTab('exams')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated group text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="flex items-center justify-between text-[#5C5057] dark:text-[#B5A7B0] mb-2">
               <span className="text-xs font-medium">الامتحانات النشطة</span>
-              <GraduationCap className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" />
+              <GraduationCap className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24] transition-transform duration-200 group-hover:scale-110" />
             </div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
               {stats.activeExams.length}
@@ -245,7 +261,7 @@ export function DashboardOverview({
           <button
             type="button"
             onClick={() => onNavigateTab('attendance')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="text-xs text-[#5C5057] dark:text-[#B5A7B0] mb-1">نسبة حضوري</div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#6D1D3A] dark:text-amber-400">
@@ -259,7 +275,7 @@ export function DashboardOverview({
           <button
             type="button"
             onClick={() => onNavigateTab('exams')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="text-xs text-[#5C5057] dark:text-[#B5A7B0] mb-1">الامتحانات المتاحة</div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#1A1419] dark:text-[#F8F5F2]">
@@ -273,7 +289,7 @@ export function DashboardOverview({
           <button
             type="button"
             onClick={() => onNavigateTab('messages')}
-            className="text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 transition-colors cursor-pointer"
+            className="card-elevated text-right p-5 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/50 dark:hover:border-amber-400/50 cursor-pointer"
           >
             <div className="text-xs text-[#5C5057] dark:text-[#B5A7B0] mb-1">إشعارات غير مقروءة</div>
             <div className="text-2xl font-bold font-mono-num tabular-nums text-[#B45309] dark:text-[#FBBF24]">
@@ -374,7 +390,7 @@ export function DashboardOverview({
                     <button
                       type="button"
                       onClick={() => onNavigateTab('meetings')}
-                      className="px-3 py-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-xs font-semibold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] whitespace-nowrap cursor-pointer transition-colors"
+                      className="btn-ghost-lift px-3 py-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-xs font-semibold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] whitespace-nowrap cursor-pointer"
                     >
                       التفاصيل
                     </button>

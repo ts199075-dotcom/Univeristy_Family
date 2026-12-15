@@ -7,15 +7,19 @@ import {
   createUserWithEmailAndPassword,
   signInWithPopup,
   sendPasswordResetEmail,
+  sendEmailVerification,
   linkWithCredential,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   updatePassword,
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
-import { auth, db, googleProvider } from '../lib/firebase';
+import { doc, getDoc, onSnapshot, writeBatch } from 'firebase/firestore';
+import { auth, authPersistenceReady, db, googleProvider } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import { calculateAgeFromBirthday } from '../utils/birthdayLogic';
+import { OTHER_OPTION } from '../data/egyptianUniversities';
 import {
   PermissionKey,
   RegistrationRequest,
@@ -26,16 +30,11 @@ import {
 
 const BOOTSTRAP_SECRETARY_EMAIL = 'ts199075@gmail.com';
 
-const DEFAULT_SERVANT_PERMS: Omit<UserPermissions, 'uid' | 'updatedAt'> = {
-  canCreateMeetings: false,
-  canEditMeetings: false,
-  canDeleteMeetingContent: false,
-  canUploadFiles: false,
-  canPublishAnnouncements: false,
-  canManageAttendance: false,
-  canAccessMemberInfo: false,
-  canManageExams: false,
-};
+function sanitizeOptionalText(val?: string): string {
+  const trimmed = (val || '').trim();
+  if (!trimmed || trimmed === OTHER_OPTION) return '';
+  return trimmed;
+}
 
 export interface RegisterMemberPayload {
   fullName: string;
@@ -43,6 +42,10 @@ export interface RegisterMemberPayload {
   phone: string;
   password: string;
   academicYear: string;
+  university: string;
+  college: string;
+  studyYear?: string;
+  jobTitle?: string;
   birthday: string;
   confessionFather: string;
   category: 'student' | 'graduate';
@@ -54,7 +57,21 @@ export interface RegisterServantPayload {
   phone: string;
   password: string;
   birthday: string;
+  jobTitle?: string;
   notes: string;
+}
+
+export interface PendingProfileCompletionPayload {
+  fullName?: string;
+  phone?: string;
+  category?: 'student' | 'graduate' | 'servant';
+  academicYear?: string;
+  university?: string;
+  college?: string;
+  studyYear?: string;
+  jobTitle?: string;
+  birthday?: string;
+  confessionFather?: string;
 }
 
 interface AuthContextValue {
@@ -66,16 +83,33 @@ interface AuthContextValue {
   isSecretary: boolean;
   isApproved: boolean;
   hasPasswordProvider: boolean;
+  hasGoogleProvider: boolean;
   hasPermission: (key: PermissionKey) => boolean;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   loginWithGoogle: (
     roleIfNew?: 'student' | 'graduate' | 'servant',
-    extraData?: { phone?: string; academicYear?: string; birthday?: string; confessionFather?: string }
+    extraData?: {
+      phone?: string;
+      academicYear?: string;
+      university?: string;
+      college?: string;
+      studyYear?: string;
+      jobTitle?: string;
+      birthday?: string;
+      confessionFather?: string;
+      notes?: string;
+    }
   ) => Promise<{ isNewPending: boolean }>;
   registerMember: (payload: RegisterMemberPayload) => Promise<void>;
   registerServant: (payload: RegisterServantPayload) => Promise<void>;
+  updatePendingProfile: (payload: PendingProfileCompletionPayload) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
-  setOrChangePassword: (newPassword: string, currentPassword?: string) => Promise<void>;
+  setOrChangePassword: (
+    newPassword: string,
+    currentPassword?: string,
+    reauthWithGoogle?: boolean
+  ) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -158,19 +192,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        await loadUserDocs(user);
-      } else {
+    let active = true;
+    let unsub: (() => void) | undefined;
+
+    authPersistenceReady.finally(() => {
+      if (!active) return;
+      unsub = onAuthStateChanged(auth, async (user) => {
+        if (!active) return;
+        setFirebaseUser(user);
+        if (user) {
+          await loadUserDocs(user);
+        } else {
+          setProfile(null);
+          setPrivateInfo(null);
+          setPermissions(null);
+        }
+        if (active) setAuthReady(true);
+      });
+    });
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, [loadUserDocs]);
+
+  // Strict exit / reload / bfcache enforcement:
+  // Any time the user leaves or closes the page, clear auth session so next open requires re-login.
+  // (Deliberately avoids window.blur/visibilitychange so Google Sign-In popups & file pickers still work.)
+  useEffect(() => {
+    const clearSessionOnExit = () => {
+      if (auth.currentUser) {
+        signOut(auth).catch(() => {});
+      }
+    };
+    const handlePageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) {
+        signOut(auth).catch(() => {});
+        setFirebaseUser(null);
         setProfile(null);
         setPrivateInfo(null);
         setPermissions(null);
       }
-      setAuthReady(true);
-    });
-    return unsub;
-  }, [loadUserDocs]);
+    };
+    window.addEventListener('pagehide', clearSessionOnExit);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pagehide', clearSessionOnExit);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
 
   // Live listener for profile & permission updates while logged in
   useEffect(() => {
@@ -212,14 +283,74 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [isSecretary, isApproved, permissions]
   );
 
+  /**
+   * Creates or attaches a Firebase Auth user cleanly even when the email already existed
+   * in the shared Firebase project (e.g. from an earlier app or previously removed Firestore doc)
+   * as long as they don't already have a profile in THIS Firestore database.
+   */
+  const acquireAuthUserForNewRegistration = async (
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<FirebaseUser> => {
+    const cleanEmail = email.trim();
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      await updateProfile(cred.user, { displayName });
+      return cred.user;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('auth/email-already-in-use')) {
+        throw err;
+      }
+
+      // Check if user can authenticate with their existing Firebase Auth credentials
+      let signedInUser: FirebaseUser;
+      try {
+        const signInCred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        signedInUser = signInCred.user;
+      } catch {
+        throw new Error(
+          'هذا البريد مسجل مسبقاً في نظام الدخول الموحد (من حساب أو مشروع سابق على نفس الخادم). يمكنك الضغط على «تسجيل الدخول» بنفس كلمة المرور أو «المتابعة بحساب Google» أو «نسيت كلمة المرور؟» لإنشاء ملفك داخل أسرة الجامعة.'
+        );
+      }
+
+      const existingProfile = await getDoc(doc(db, 'users', signedInUser.uid));
+      if (existingProfile.exists()) {
+        await signOut(auth).catch(() => {});
+        throw new Error(
+          'هذا البريد الإلكتروني مسجل بالفعل في أسرة الجامعة. يمكنك تسجيل الدخول مباشرة.'
+        );
+      }
+
+      // Existing Firebase Auth user has NO profile in this database -> attach cleanly!
+      if (displayName && signedInUser.displayName !== displayName) {
+        await updateProfile(signedInUser, { displayName }).catch(() => {});
+      }
+      return signedInUser;
+    }
+  };
+
   const loginWithEmail = async (email: string, password: string) => {
+    await authPersistenceReady;
     await signInWithEmailAndPassword(auth, email.trim(), password);
   };
 
   const loginWithGoogle = async (
     roleIfNew: 'student' | 'graduate' | 'servant' = 'student',
-    extraData?: { phone?: string; academicYear?: string; birthday?: string; confessionFather?: string }
+    extraData?: {
+      phone?: string;
+      academicYear?: string;
+      university?: string;
+      college?: string;
+      studyYear?: string;
+      jobTitle?: string;
+      birthday?: string;
+      confessionFather?: string;
+      notes?: string;
+    }
   ): Promise<{ isNewPending: boolean }> => {
+    await authPersistenceReady;
     const cred = await signInWithPopup(auth, googleProvider);
     const user = cred.user;
     const isBoot = await ensureBootstrapSecretary(user);
@@ -232,13 +363,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const existing = await getDoc(userRef);
     if (!existing.exists()) {
       const now = new Date().toISOString();
+      const computedAge = calculateAgeFromBirthday(extraData?.birthday);
+      const isServantRole = roleIfNew === 'servant';
+      const cleanUniv = isServantRole ? '' : sanitizeOptionalText(extraData?.university);
+      const cleanCol = isServantRole ? '' : sanitizeOptionalText(extraData?.college);
+      const cleanJob = sanitizeOptionalText(extraData?.jobTitle);
+
       const newProfile: UserProfile = {
         uid: user.uid,
         fullName: user.displayName || 'عضو جديد',
         role: roleIfNew,
         category: roleIfNew,
         status: 'pending',
-        academicYear: extraData?.academicYear || '2026',
+        ...(!isServantRole && extraData?.academicYear
+          ? { academicYear: extraData.academicYear }
+          : {}),
+        ...(cleanUniv ? { university: cleanUniv } : {}),
+        ...(cleanCol ? { college: cleanCol } : {}),
+        ...(!isServantRole && extraData?.studyYear
+          ? { studyYear: extraData.studyYear.trim() }
+          : {}),
         photoUrl: user.photoURL || '',
         createdAt: now,
         updatedAt: now,
@@ -246,20 +390,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const priv: UserPrivateInfo = {
         uid: user.uid,
         email: user.email || '',
-        phone: extraData?.phone || '',
+        phone: extraData?.phone?.trim() || '',
         birthday: extraData?.birthday || '',
-        confessionFather: extraData?.confessionFather || '',
+        ...(computedAge !== undefined ? { age: computedAge } : {}),
+        ...(cleanJob ? { jobTitle: cleanJob } : {}),
+        confessionFather: extraData?.confessionFather?.trim() || '',
+        ...(extraData?.notes ? { serviceNotes: extraData.notes.trim() } : {}),
         updatedAt: now,
       };
       const reqDoc: RegistrationRequest = {
         uid: user.uid,
         fullName: newProfile.fullName,
         email: user.email || '',
-        phone: extraData?.phone || '',
+        phone: extraData?.phone?.trim() || '',
         requestedRole: roleIfNew,
-        academicYear: extraData?.academicYear || '2026',
+        ...(!isServantRole && extraData?.academicYear
+          ? { academicYear: extraData.academicYear }
+          : {}),
+        ...(cleanUniv ? { university: cleanUniv } : {}),
+        ...(cleanCol ? { college: cleanCol } : {}),
+        ...(!isServantRole && extraData?.studyYear
+          ? { studyYear: extraData.studyYear.trim() }
+          : {}),
+        ...(cleanJob ? { jobTitle: cleanJob } : {}),
         birthday: extraData?.birthday || '',
-        confessionFather: extraData?.confessionFather || '',
+        ...(computedAge !== undefined ? { age: computedAge } : {}),
+        confessionFather: extraData?.confessionFather?.trim() || '',
+        ...(extraData?.notes ? { notes: extraData.notes.trim() } : {}),
         status: 'pending',
         createdAt: now,
         updatedAt: now,
@@ -280,10 +437,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerMember = async (payload: RegisterMemberPayload) => {
-    const cred = await createUserWithEmailAndPassword(auth, payload.email.trim(), payload.password);
-    await updateProfile(cred.user, { displayName: payload.fullName.trim() });
+    await authPersistenceReady;
+    const authUser = await acquireAuthUserForNewRegistration(
+      payload.email,
+      payload.password,
+      payload.fullName.trim()
+    );
     const now = new Date().toISOString();
-    const uid = cred.user.uid;
+    const uid = authUser.uid;
+    const computedAge = calculateAgeFromBirthday(payload.birthday);
+    const cleanUniv = sanitizeOptionalText(payload.university);
+    const cleanCol = sanitizeOptionalText(payload.college);
+    const cleanJob = sanitizeOptionalText(payload.jobTitle);
+
+    const effectiveAcademicYear =
+      payload.category === 'student'
+        ? payload.studyYear?.trim() || payload.academicYear.trim()
+        : payload.academicYear.trim();
 
     const newProfile: UserProfile = {
       uid,
@@ -291,7 +461,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role: payload.category,
       category: payload.category,
       status: 'pending',
-      academicYear: payload.academicYear,
+      academicYear: effectiveAcademicYear,
+      ...(cleanUniv ? { university: cleanUniv } : {}),
+      ...(cleanCol ? { college: cleanCol } : {}),
+      ...(payload.studyYear?.trim() ? { studyYear: payload.studyYear.trim() } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -300,6 +473,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: payload.email.trim(),
       phone: payload.phone.trim(),
       birthday: payload.birthday,
+      ...(computedAge !== undefined ? { age: computedAge } : {}),
+      ...(cleanJob ? { jobTitle: cleanJob } : {}),
       confessionFather: payload.confessionFather.trim(),
       updatedAt: now,
     };
@@ -309,8 +484,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: payload.email.trim(),
       phone: payload.phone.trim(),
       requestedRole: payload.category,
-      academicYear: payload.academicYear,
+      academicYear: effectiveAcademicYear,
+      ...(cleanUniv ? { university: cleanUniv } : {}),
+      ...(cleanCol ? { college: cleanCol } : {}),
+      ...(payload.studyYear?.trim() ? { studyYear: payload.studyYear.trim() } : {}),
+      ...(cleanJob ? { jobTitle: cleanJob } : {}),
       birthday: payload.birthday,
+      ...(computedAge !== undefined ? { age: computedAge } : {}),
       confessionFather: payload.confessionFather.trim(),
       status: 'pending',
       createdAt: now,
@@ -331,10 +511,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerServant = async (payload: RegisterServantPayload) => {
-    const cred = await createUserWithEmailAndPassword(auth, payload.email.trim(), payload.password);
-    await updateProfile(cred.user, { displayName: payload.fullName.trim() });
+    await authPersistenceReady;
+    const authUser = await acquireAuthUserForNewRegistration(
+      payload.email,
+      payload.password,
+      payload.fullName.trim()
+    );
     const now = new Date().toISOString();
-    const uid = cred.user.uid;
+    const uid = authUser.uid;
+    const computedAge = calculateAgeFromBirthday(payload.birthday);
+    const cleanJob = sanitizeOptionalText(payload.jobTitle);
 
     const newProfile: UserProfile = {
       uid,
@@ -350,6 +536,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: payload.email.trim(),
       phone: payload.phone.trim(),
       birthday: payload.birthday,
+      ...(computedAge !== undefined ? { age: computedAge } : {}),
+      ...(cleanJob ? { jobTitle: cleanJob } : {}),
       serviceNotes: payload.notes.trim(),
       updatedAt: now,
     };
@@ -359,7 +547,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: payload.email.trim(),
       phone: payload.phone.trim(),
       requestedRole: 'servant',
+      ...(cleanJob ? { jobTitle: cleanJob } : {}),
       birthday: payload.birthday,
+      ...(computedAge !== undefined ? { age: computedAge } : {}),
       notes: payload.notes.trim(),
       status: 'pending',
       createdAt: now,
@@ -379,6 +569,152 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const updatePendingProfile = async (payload: PendingProfileCompletionPayload) => {
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('يجب تسجيل الدخول أولاً.');
+    }
+    const now = new Date().toISOString();
+    const computedAge = calculateAgeFromBirthday(payload.birthday);
+    const targetCategory = payload.category || (profile?.role as 'student' | 'graduate' | 'servant') || 'student';
+    const isServantRole = targetCategory === 'servant';
+    const cleanUniv = isServantRole ? '' : sanitizeOptionalText(payload.university);
+    const cleanCol = isServantRole ? '' : sanitizeOptionalText(payload.college);
+    const cleanJob = sanitizeOptionalText(payload.jobTitle);
+
+    // If user authenticated via existing Firebase Auth from another app without a Firestore doc yet
+    if (!profile) {
+      const newProfile: UserProfile = {
+        uid: user.uid,
+        fullName: payload.fullName?.trim() || user.displayName || 'عضو جديد',
+        role: targetCategory,
+        category: targetCategory,
+        status: 'pending',
+        ...(!isServantRole && payload.academicYear?.trim()
+          ? { academicYear: payload.academicYear.trim() }
+          : {}),
+        ...(cleanUniv ? { university: cleanUniv } : {}),
+        ...(cleanCol ? { college: cleanCol } : {}),
+        ...(!isServantRole && payload.studyYear?.trim()
+          ? { studyYear: payload.studyYear.trim() }
+          : {}),
+        photoUrl: user.photoURL || '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      const priv: UserPrivateInfo = {
+        uid: user.uid,
+        email: user.email || '',
+        phone: payload.phone?.trim() || '',
+        birthday: payload.birthday || '',
+        ...(computedAge !== undefined ? { age: computedAge } : {}),
+        ...(cleanJob ? { jobTitle: cleanJob } : {}),
+        confessionFather: payload.confessionFather?.trim() || '',
+        updatedAt: now,
+      };
+      const reqDoc: RegistrationRequest = {
+        uid: user.uid,
+        fullName: newProfile.fullName,
+        email: user.email || '',
+        phone: payload.phone?.trim() || '',
+        requestedRole: targetCategory,
+        ...(!isServantRole && payload.academicYear?.trim()
+          ? { academicYear: payload.academicYear.trim() }
+          : {}),
+        ...(cleanUniv ? { university: cleanUniv } : {}),
+        ...(cleanCol ? { college: cleanCol } : {}),
+        ...(!isServantRole && payload.studyYear?.trim()
+          ? { studyYear: payload.studyYear.trim() }
+          : {}),
+        ...(cleanJob ? { jobTitle: cleanJob } : {}),
+        birthday: payload.birthday || '',
+        ...(computedAge !== undefined ? { age: computedAge } : {}),
+        confessionFather: payload.confessionFather?.trim() || '',
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'users', user.uid), newProfile);
+      batch.set(doc(db, 'users', user.uid, 'private', 'info'), priv);
+      batch.set(doc(db, 'registrationRequests', user.uid), reqDoc);
+      await batch.commit();
+      await loadUserDocs(user);
+      return;
+    }
+
+    const reqRef = doc(db, 'registrationRequests', user.uid);
+    const reqSnap = await getDoc(reqRef);
+
+    const batch = writeBatch(db);
+
+    const userUpdate: Record<string, string> = {
+      updatedAt: now,
+    };
+    if (payload.fullName?.trim()) userUpdate.fullName = payload.fullName.trim();
+    if (!isServantRole && payload.academicYear?.trim()) {
+      userUpdate.academicYear = payload.academicYear.trim();
+    }
+    if (!isServantRole && payload.university !== undefined) userUpdate.university = cleanUniv;
+    if (!isServantRole && payload.college !== undefined) userUpdate.college = cleanCol;
+    if (!isServantRole && payload.studyYear !== undefined) {
+      userUpdate.studyYear = payload.studyYear.trim();
+    }
+
+    batch.update(doc(db, 'users', user.uid), userUpdate);
+
+    const privUpdate: Record<string, string | number> = {
+      updatedAt: now,
+    };
+    if (payload.phone !== undefined) privUpdate.phone = payload.phone.trim();
+    if (payload.birthday !== undefined) privUpdate.birthday = payload.birthday;
+    if (computedAge !== undefined) privUpdate.age = computedAge;
+    if (payload.jobTitle !== undefined) privUpdate.jobTitle = cleanJob;
+    if (payload.confessionFather !== undefined) {
+      privUpdate.confessionFather = payload.confessionFather.trim();
+    }
+
+    batch.update(doc(db, 'users', user.uid, 'private', 'info'), privUpdate);
+
+    if (reqSnap.exists() && reqSnap.data().status === 'pending') {
+      const reqUpdate: Record<string, string | number> = {
+        updatedAt: now,
+      };
+      if (payload.fullName?.trim()) reqUpdate.fullName = payload.fullName.trim();
+      if (payload.phone !== undefined) reqUpdate.phone = payload.phone.trim();
+      if (payload.category) reqUpdate.requestedRole = payload.category;
+      if (!isServantRole && payload.academicYear?.trim()) {
+        reqUpdate.academicYear = payload.academicYear.trim();
+      }
+      if (!isServantRole && payload.university !== undefined) reqUpdate.university = cleanUniv;
+      if (!isServantRole && payload.college !== undefined) reqUpdate.college = cleanCol;
+      if (!isServantRole && payload.studyYear !== undefined) {
+        reqUpdate.studyYear = payload.studyYear.trim();
+      }
+      if (payload.jobTitle !== undefined) reqUpdate.jobTitle = cleanJob;
+      if (payload.birthday !== undefined) reqUpdate.birthday = payload.birthday;
+      if (computedAge !== undefined) reqUpdate.age = computedAge;
+      if (payload.confessionFather !== undefined) {
+        reqUpdate.confessionFather = payload.confessionFather.trim();
+      }
+      batch.update(reqRef, reqUpdate);
+    }
+
+    try {
+      await batch.commit();
+      await loadUserDocs(user);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('يجب تسجيل الدخول أولاً.');
+    await sendEmailVerification(user);
+  };
+
   const requestPasswordReset = async (email: string) => {
     await sendPasswordResetEmail(auth, email.trim());
   };
@@ -386,15 +722,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hasPasswordProvider = Boolean(
     firebaseUser?.providerData?.some((p) => p.providerId === 'password')
   );
+  const hasGoogleProvider = Boolean(
+    firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
+  );
 
-  const setOrChangePassword = async (newPassword: string, currentPassword?: string) => {
+  const setOrChangePassword = async (
+    newPassword: string,
+    currentPassword?: string,
+    reauthWithGoogle?: boolean
+  ) => {
     const user = auth.currentUser;
     if (!user || !user.email) {
       throw new Error('يجب تسجيل الدخول أولاً.');
     }
     const alreadyHasPwd = user.providerData.some((p) => p.providerId === 'password');
     if (alreadyHasPwd) {
-      if (currentPassword) {
+      if (reauthWithGoogle) {
+        await reauthenticateWithPopup(user, googleProvider);
+      } else if (currentPassword) {
         const cred = EmailAuthProvider.credential(user.email, currentPassword);
         await reauthenticateWithCredential(user, cred);
       }
@@ -416,13 +761,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = async () => {
     if (firebaseUser) {
+      await firebaseUser.reload().catch(() => {});
       await loadUserDocs(firebaseUser);
     }
   };
-
-  // Helper to silence unused import warning for DEFAULT_SERVANT_PERMS
-  void DEFAULT_SERVANT_PERMS;
-  void setDoc;
 
   return (
     <AuthContext.Provider
@@ -435,11 +777,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isSecretary,
         isApproved,
         hasPasswordProvider,
+        hasGoogleProvider,
         hasPermission,
         loginWithEmail,
         loginWithGoogle,
         registerMember,
         registerServant,
+        updatePendingProfile,
+        resendVerificationEmail,
         requestPasswordReset,
         setOrChangePassword,
         logout,

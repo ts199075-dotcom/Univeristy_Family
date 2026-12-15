@@ -39,6 +39,7 @@ import {
   CONSECUTIVE_ABSENCE_MESSAGE,
   evaluateConsecutiveAbsences,
 } from '../utils/attendanceLogic';
+import { findUpcomingBirthdays, getCairoDateParts } from '../utils/birthdayLogic';
 
 export function makeId(prefix = 'id'): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -104,13 +105,26 @@ export async function removePublicGalleryItem(photoId: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Users, Registration Requests & Permissions
 // ---------------------------------------------------------------------------
-export async function fetchAllUsersWithPrivate(canReadPii: boolean): Promise<CombinedUser[]> {
+export async function fetchAllUsersWithPrivate(
+  canReadPii: boolean,
+  options?: { canListAll?: boolean; servantUid?: string }
+): Promise<CombinedUser[]> {
   try {
-    const q = query(collection(db, 'users'), limit(300));
+    const canListAll = options?.canListAll ?? true;
+    const servantUid = options?.servantUid;
+
+    if (!canListAll && !servantUid) {
+      return [];
+    }
+
+    const q = canListAll
+      ? query(collection(db, 'users'), limit(300))
+      : query(collection(db, 'users'), where('assignedServantId', '==', servantUid), limit(200));
+
     const snap = await getDocs(q);
     const users = snap.docs.map((d) => d.data() as UserProfile);
 
-    if (!canReadPii) {
+    if (!canReadPii && !servantUid) {
       return users;
     }
 
@@ -156,6 +170,15 @@ export async function updateUserAccount(
       ...profilePatch,
       updatedAt: now,
     });
+    if (profilePatch.role === 'secretary') {
+      await setDoc(doc(db, 'admins', uid), {
+        uid,
+        email: privatePatch?.email || '',
+        createdAt: now,
+      });
+    } else if (profilePatch.role) {
+      await deleteDoc(doc(db, 'admins', uid)).catch(() => {});
+    }
     if (privatePatch) {
       const privRef = doc(db, 'users', uid, 'private', 'info');
       const existing = await getDoc(privRef);
@@ -217,6 +240,7 @@ export async function deleteUserAccount(uid: string): Promise<void> {
     batch.delete(doc(db, 'users', uid));
     batch.delete(doc(db, 'registrationRequests', uid));
     batch.delete(doc(db, 'permissions', uid));
+    batch.delete(doc(db, 'admins', uid));
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
@@ -280,6 +304,66 @@ export async function reviewRegistrationRequest(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `registrationRequests/${req.uid}`);
+  }
+}
+
+export async function approveUserAccount(
+  user: CombinedUser,
+  reviewerUid: string
+): Promise<void> {
+  const now = new Date().toISOString();
+  try {
+    const reqRef = doc(db, 'registrationRequests', user.uid);
+    const reqSnap = await getDoc(reqRef);
+    const permRef = doc(db, 'permissions', user.uid);
+    const permSnap = user.role === 'servant' ? await getDoc(permRef) : null;
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', user.uid), {
+      status: 'approved',
+      updatedAt: now,
+    });
+
+    if (reqSnap.exists()) {
+      batch.update(reqRef, {
+        status: 'approved',
+        reviewedBy: reviewerUid,
+        updatedAt: now,
+      });
+    }
+
+    if (user.role === 'servant' && (!permSnap || !permSnap.exists())) {
+      batch.set(permRef, {
+        uid: user.uid,
+        canCreateMeetings: true,
+        canEditMeetings: true,
+        canDeleteMeetingContent: false,
+        canUploadFiles: true,
+        canPublishAnnouncements: true,
+        canManageAttendance: true,
+        canAccessMemberInfo: true,
+        canManageExams: false,
+        updatedBy: reviewerUid,
+        updatedAt: now,
+      });
+    }
+
+    const notifId = makeId('notif');
+    batch.set(doc(db, 'notifications', notifId), {
+      id: notifId,
+      recipientId: user.uid,
+      senderId: reviewerUid,
+      senderName: 'أمين الخدمة',
+      type: 'registration',
+      title: 'تم قبول عضويتك في أسرة الجامعة',
+      body: 'مبروك! تم اعتماد حسابك في منصة أسرة الجامعة ويمكنك الآن الوصول للقاءات والخدمات.',
+      read: false,
+      createdAt: now,
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
   }
 }
 
@@ -500,6 +584,101 @@ export async function uploadMeetingFile(
   }
 }
 
+export async function uploadPublicGalleryImage(
+  photoId: string,
+  file: File,
+  onProgress: (pct: number) => void
+): Promise<{ url: string; storagePath: string }> {
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `publicGallery/${photoId}_${Date.now()}_${safeName}`;
+  const storageRef = ref(storage, storagePath);
+
+  const tryFirebaseStorage = () =>
+    new Promise<{ url: string; storagePath: string }>((resolve, reject) => {
+      let settled = false;
+      const task = uploadBytesResumable(storageRef, file);
+      const stallTimer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            task.cancel();
+          } catch {
+            // ignore
+          }
+          reject(new Error('Firebase Storage timeout'));
+        }
+      }, 2000);
+
+      task.on(
+        'state_changed',
+        (snap) => {
+          if (snap.bytesTransferred > 0) window.clearTimeout(stallTimer);
+          if (snap.totalBytes > 0) {
+            onProgress(Math.round((snap.bytesTransferred / snap.totalBytes) * 100));
+          }
+        },
+        (err) => {
+          window.clearTimeout(stallTimer);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        },
+        async () => {
+          window.clearTimeout(stallTimer);
+          if (!settled) {
+            settled = true;
+            const url = await getDownloadURL(task.snapshot.ref);
+            resolve({ url, storagePath });
+          }
+        }
+      );
+    });
+
+  try {
+    return await tryFirebaseStorage();
+  } catch {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('يجب تسجيل الدخول لرفع الصور.');
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/public-gallery-upload');
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}') as {
+            url?: string;
+            storagePath?: string;
+            error?: string;
+          };
+          if (xhr.status >= 200 && xhr.status < 300 && parsed.url) {
+            onProgress(100);
+            resolve({
+              url: parsed.url,
+              storagePath: parsed.storagePath || `local:${parsed.url}`,
+            });
+          } else {
+            reject(new Error(parsed.error || `فشل رفع الصورة (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`فشل رفع الصورة (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('تعذر الاتصال بالخادم لرفع الصورة.'));
+      xhr.send(file);
+    });
+  }
+}
+
 export async function saveMeetingMedia(media: MeetingMedia): Promise<void> {
   try {
     await setDoc(doc(db, 'meetingMedia', media.id), media);
@@ -544,6 +723,20 @@ export async function fetchAttendanceByMember(memberId: string): Promise<Attenda
     return snap.docs
       .map((d) => d.data() as AttendanceRecord)
       .sort((a, b) => b.meetingDate.localeCompare(a.meetingDate));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'attendance');
+  }
+}
+
+export async function fetchAttendanceByMeeting(meetingId: string): Promise<AttendanceRecord[]> {
+  try {
+    const q = query(
+      collection(db, 'attendance'),
+      where('meetingId', '==', meetingId),
+      limit(300)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as AttendanceRecord);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'attendance');
   }
@@ -661,6 +854,69 @@ export async function createNotification(notif: NotificationItem): Promise<void>
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `notifications/${notif.id}`);
   }
+}
+
+/**
+ * Automatically dispatches today's Cairo-midnight birthday alerts to the Service Secretary
+ * without any manual trigger, using a deterministic yearly dedupeKey so alerts never duplicate.
+ */
+export async function syncAutomaticBirthdayAlertsForSecretaries(
+  users: CombinedUser[],
+  actorProfile: UserProfile,
+  existingNotifications: NotificationItem[]
+): Promise<Array<{ memberName: string; turningAge: number | null }>> {
+  const now = new Date();
+  const cairo = getCairoDateParts(now);
+  const todaysBirthdays = findUpcomingBirthdays(users, now, 0).filter((b) => b.isToday);
+  if (todaysBirthdays.length === 0) return [];
+
+  const secretaries = users.filter(
+    (u) => u.status === 'approved' && u.role === 'secretary'
+  );
+  if (secretaries.length === 0 && actorProfile.role === 'secretary') {
+    secretaries.push(actorProfile);
+  }
+  if (secretaries.length === 0) return [];
+
+  const existingKeys = new Set(
+    existingNotifications.map((n) => n.dedupeKey || n.id).filter(Boolean)
+  );
+  const createdAlerts: Array<{ memberName: string; turningAge: number | null }> = [];
+
+  for (const b of todaysBirthdays) {
+    let createdForMember = false;
+    for (const sec of secretaries) {
+      const notifId = `bday_midnight_${b.uid}_${cairo.year}_${sec.uid}`;
+      if (existingKeys.has(notifId)) continue;
+
+      const notifRef = doc(db, 'notifications', notifId);
+      const snap = await getDoc(notifRef).catch(() => null);
+      if (snap?.exists()) continue;
+
+      const payload: NotificationItem = {
+        id: notifId,
+        recipientId: sec.uid,
+        senderId: actorProfile.uid,
+        senderName: 'تنبيه أعياد الميلاد التلقائي',
+        type: 'birthday',
+        title: `النهارده عيد ميلاد ${b.fullName}`,
+        body: `بدأ اليوم (${cairo.dateStr}) عيد ميلاد ${b.fullName}${
+          b.turningAge ? ` (يتم ${b.turningAge} سنة)` : ''
+        }. كل سنة وهو طيب وبخير!`,
+        read: false,
+        dedupeKey: notifId,
+        createdAt: now.toISOString(),
+      };
+      await setDoc(notifRef, payload);
+      existingKeys.add(notifId);
+      createdForMember = true;
+    }
+    if (createdForMember) {
+      createdAlerts.push({ memberName: b.fullName, turningAge: b.turningAge });
+    }
+  }
+
+  return createdAlerts;
 }
 
 export async function fetchUserMessages(uid: string, isSecretary: boolean): Promise<MessageItem[]> {

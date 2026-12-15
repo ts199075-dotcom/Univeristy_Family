@@ -29,11 +29,11 @@ export function PWAInstallButton({
         title="تثبيت التطبيق على جهازك"
         className={
           variant === 'header'
-            ? 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer'
-            : 'inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+            ? 'btn-ghost-lift group inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer'
+            : 'btn-ghost-lift group inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-200 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer'
         }
       >
-        <Download className="w-3.5 h-3.5" />
+        <Download className="w-3.5 h-3.5 transition-transform duration-150 group-hover:translate-y-0.5" />
         <span className="hidden sm:inline">تثبيت التطبيق</span>
         <span className="sm:hidden">تثبيت</span>
       </button>

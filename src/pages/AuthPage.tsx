@@ -14,6 +14,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { AcademicAndCareerFields } from '../components/common/AcademicAndCareerFields';
+import {
+  OTHER_OPTION,
+  resolveCustomSelectValue,
+  STUDY_YEAR_OPTIONS,
+} from '../data/egyptianUniversities';
+import { calculateAgeFromBirthday } from '../utils/birthdayLogic';
 
 export type AuthMode = 'login' | 'register_member' | 'register_servant' | 'reset';
 
@@ -49,10 +56,16 @@ export function AuthPage({
   // Registration fields
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
-  const [academicYear, setAcademicYear] = useState('2026');
-  const [birthday, setBirthday] = useState('');
-  const [confessionFather, setConfessionFather] = useState('');
   const [category, setCategory] = useState<'student' | 'graduate'>('student');
+  const [birthday, setBirthday] = useState('');
+  const [universitySelect, setUniversitySelect] = useState('');
+  const [universityCustom, setUniversityCustom] = useState('');
+  const [collegeSelect, setCollegeSelect] = useState('');
+  const [collegeCustom, setCollegeCustom] = useState('');
+  const [studyYear, setStudyYear] = useState<string>(STUDY_YEAR_OPTIONS[0]);
+  const [graduationYear, setGraduationYear] = useState('خريج 2025');
+  const [jobTitle, setJobTitle] = useState('');
+  const [confessionFather, setConfessionFather] = useState('');
   const [servantNotes, setServantNotes] = useState('');
 
   const mapAuthError = (err: unknown): string => {
@@ -78,6 +91,13 @@ export function AuthPage({
     return msg;
   };
 
+  const resolveMemberAcademicFields = () => {
+    const university = resolveCustomSelectValue(universitySelect, universityCustom);
+    const college = resolveCustomSelectValue(collegeSelect, collegeCustom);
+    const age = calculateAgeFromBirthday(birthday);
+    return { university, college, age };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -91,15 +111,38 @@ export function AuthPage({
         await requestPasswordReset(email);
         setConfirmationMsg('تم إرسال رابط إعادة تعيين / تعيين كلمة المرور إلى بريدك الإلكتروني.');
       } else if (mode === 'register_member') {
-        if (!fullName.trim() || !phone.trim() || !birthday) {
-          throw new Error('يرجى استكمال الاسم ورقم الهاتف وتاريخ الميلاد.');
+        const { university, college, age } = resolveMemberAcademicFields();
+        if (!fullName.trim() || !phone.trim() || !birthday || age === undefined) {
+          throw new Error('يرجى استكمال الاسم ورقم الهاتف وتاريخ الميلاد بشكل صحيح.');
         }
+        if (!university) {
+          throw new Error('يرجى اختيار الجامعة أو كتابتها في خانة «أخرى».');
+        }
+        if (!college) {
+          throw new Error('يرجى اختيار الكلية أو كتابتها في خانة «أخرى».');
+        }
+        if (category === 'student' && !studyYear) {
+          throw new Error('يرجى اختيار الفرقة الدراسية.');
+        }
+        if (category === 'graduate') {
+          if (!graduationYear.trim()) {
+            throw new Error('يرجى كتابة سنة التخرج.');
+          }
+          if (!jobTitle.trim() || jobTitle.trim() === OTHER_OPTION) {
+            throw new Error('يرجى اختيار الوظيفة الحالية أو كتابتها في خانة «أخرى».');
+          }
+        }
+
         await registerMember({
           fullName,
           email,
           phone,
           password,
-          academicYear,
+          academicYear: category === 'student' ? studyYear : graduationYear,
+          university,
+          college,
+          studyYear: category === 'student' ? studyYear : undefined,
+          jobTitle: category === 'graduate' ? jobTitle : undefined,
           birthday,
           confessionFather,
           category,
@@ -108,15 +151,18 @@ export function AuthPage({
           'شكراً ليك يا جميل ❤️\nطلب انضمامك وصلنا، انتظر قبولك من أمين خدمتك.'
         );
       } else if (mode === 'register_servant') {
-        if (!fullName.trim() || !phone.trim() || !birthday) {
-          throw new Error('يرجى استكمال الاسم ورقم الهاتف وتاريخ الميلاد.');
+        const age = calculateAgeFromBirthday(birthday);
+        if (!fullName.trim() || !phone.trim() || !birthday || age === undefined) {
+          throw new Error('يرجى استكمال الاسم ورقم الهاتف وتاريخ الميلاد بشكل صحيح.');
         }
+        const cleanServantJob = jobTitle.trim() === OTHER_OPTION ? '' : jobTitle.trim();
         await registerServant({
           fullName,
           email,
           phone,
           password,
           birthday,
+          jobTitle: cleanServantJob,
           notes: servantNotes,
         });
         setConfirmationMsg(
@@ -141,25 +187,23 @@ export function AuthPage({
           : mode === 'register_member'
           ? category
           : 'student';
-      const res = await loginWithGoogle(targetRole, {
+      const isServantTarget = targetRole === 'servant';
+      const { university, college } = resolveMemberAcademicFields();
+      await loginWithGoogle(targetRole, {
         phone,
-        academicYear,
+        academicYear: targetRole === 'student' ? studyYear : targetRole === 'graduate' ? graduationYear : undefined,
+        university: isServantTarget ? undefined : university,
+        college: isServantTarget ? undefined : college,
+        studyYear: targetRole === 'student' ? studyYear : undefined,
+        jobTitle:
+          (targetRole === 'graduate' || isServantTarget) && jobTitle.trim() !== OTHER_OPTION
+            ? jobTitle
+            : undefined,
         birthday,
         confessionFather,
+        notes: servantNotes,
       });
-      if (res.isNewPending) {
-        if (targetRole === 'servant') {
-          setConfirmationMsg(
-            `شكراً لحضرتك يا أستاذ ${fullName.trim() || 'الخادم'}.\nتم استلام طلبك بنجاح، انتظر قبولك من أمين الخدمة.`
-          );
-        } else {
-          setConfirmationMsg(
-            'شكراً ليك يا جميل ❤️\nطلب انضمامك وصلنا، انتظر قبولك من أمين خدمتك.'
-          );
-        }
-      } else {
-        onSuccessApproved();
-      }
+      onSuccessApproved();
     } catch (err) {
       setError(mapAuthError(err));
     } finally {
@@ -174,9 +218,9 @@ export function AuthPage({
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#6D1D3A] dark:text-amber-300 hover:opacity-80 cursor-pointer"
+            className="btn-ghost-lift group inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-semibold text-[#6D1D3A] dark:text-amber-300 hover:bg-[#F2ECE6] dark:hover:bg-[#1C1424] cursor-pointer"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
             <span>العودة إلى الصفحة الرئيسية</span>
           </button>
           <ThemeToggle />
@@ -201,7 +245,7 @@ export function AuthPage({
               </div>
               <div className="flex items-center gap-2.5">
                 <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>البيانات الشخصية وملفات الاجتماعات محمية بصلاحيات دقيقة.</span>
+                <span>البيانات الشخصية وملفات الاجتماعات محمية بصلاحيات دقيقة، ويتطلب كل دخول جديد تسجيل دخول آمن.</span>
               </div>
             </div>
           </div>
@@ -221,7 +265,7 @@ export function AuthPage({
                   setError('');
                   setConfirmationMsg('');
                 }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`btn-ghost-lift flex-1 py-2 px-3 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
                   mode === 'login' ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white shadow-sm' : 'text-[#5C5057] dark:text-stone-400 hover:text-[#1A1419] dark:hover:text-white'
                 }`}
               >
@@ -234,7 +278,7 @@ export function AuthPage({
                   setError('');
                   setConfirmationMsg('');
                 }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`btn-ghost-lift flex-1 py-2 px-3 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
                   mode === 'register_member'
                     ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white shadow-sm'
                     : 'text-[#5C5057] dark:text-stone-400 hover:text-[#1A1419] dark:hover:text-white'
@@ -249,7 +293,7 @@ export function AuthPage({
                   setError('');
                   setConfirmationMsg('');
                 }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`btn-ghost-lift flex-1 py-2 px-3 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
                   mode === 'register_servant'
                     ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white shadow-sm'
                     : 'text-[#5C5057] dark:text-stone-400 hover:text-[#1A1419] dark:hover:text-white'
@@ -354,78 +398,97 @@ export function AuthPage({
 
                   {mode === 'register_member' && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
                             الصفة *
                           </label>
-                          <select
-                            value={category}
-                            onChange={(e) =>
-                              setCategory(e.target.value as 'student' | 'graduate')
-                            }
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] text-sm text-[#1A1419] dark:text-[#F8F5F2] focus:outline-none focus:border-[#6D1D3A] dark:focus:border-amber-400"
-                          >
-                            <option value="student">شاب جامعة</option>
-                            <option value="graduate">خريج</option>
-                          </select>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCategory('student')}
+                              className={`btn-ghost-lift flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                                category === 'student'
+                                  ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white border-[#6D1D3A] dark:border-amber-400/40'
+                                  : 'bg-[#FAF8F5] dark:bg-[#1B1422] text-[#3D3138] dark:text-stone-300 border-[#DFD5CA] dark:border-[#32243A]'
+                              }`}
+                            >
+                              شاب جامعة
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCategory('graduate')}
+                              className={`btn-ghost-lift flex-1 py-2.5 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                                category === 'graduate'
+                                  ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white border-[#6D1D3A] dark:border-amber-400/40'
+                                  : 'bg-[#FAF8F5] dark:bg-[#1B1422] text-[#3D3138] dark:text-stone-300 border-[#DFD5CA] dark:border-[#32243A]'
+                              }`}
+                            >
+                              خريج
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
-                            السنة الدراسية / التخرج *
+                            أب الاعتراف
                           </label>
                           <input
                             type="text"
-                            required
-                            value={academicYear}
-                            onChange={(e) => setAcademicYear(e.target.value)}
-                            placeholder="الفرقة الثالثة / خريج 2025"
+                            value={confessionFather}
+                            onChange={(e) => setConfessionFather(e.target.value)}
+                            placeholder="اسم أب الاعتراف"
                             className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] text-sm text-[#1A1419] dark:text-[#F8F5F2] placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-[#6D1D3A] dark:focus:border-amber-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
-                            تاريخ الميلاد *
-                          </label>
-                          <input
-                            type="date"
-                            required
-                            value={birthday}
-                            onChange={(e) => setBirthday(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] text-sm font-mono-num text-[#1A1419] dark:text-[#F8F5F2] focus:outline-none focus:border-[#6D1D3A] dark:focus:border-amber-400"
                           />
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
-                          أب الاعتراف
-                        </label>
-                        <input
-                          type="text"
-                          value={confessionFather}
-                          onChange={(e) => setConfessionFather(e.target.value)}
-                          placeholder="اسم أب الاعتراف"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] text-sm text-[#1A1419] dark:text-[#F8F5F2] placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-[#6D1D3A] dark:focus:border-amber-400"
-                        />
-                      </div>
+                      <AcademicAndCareerFields
+                        role={category}
+                        birthday={birthday}
+                        onBirthdayChange={setBirthday}
+                        birthdayRequired
+                        universitySelect={universitySelect}
+                        onUniversitySelectChange={setUniversitySelect}
+                        universityCustom={universityCustom}
+                        onUniversityCustomChange={setUniversityCustom}
+                        collegeSelect={collegeSelect}
+                        onCollegeSelectChange={setCollegeSelect}
+                        collegeCustom={collegeCustom}
+                        onCollegeCustomChange={setCollegeCustom}
+                        studyYear={studyYear}
+                        onStudyYearChange={setStudyYear}
+                        graduationYear={graduationYear}
+                        onGraduationYearChange={setGraduationYear}
+                        jobTitle={jobTitle}
+                        onJobTitleChange={setJobTitle}
+                        requireAcademicFields
+                      />
                     </>
                   )}
 
                   {mode === 'register_servant' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
-                          تاريخ الميلاد *
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={birthday}
-                          onChange={(e) => setBirthday(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] text-sm font-mono-num text-[#1A1419] dark:text-[#F8F5F2] focus:outline-none focus:border-[#6D1D3A] dark:focus:border-amber-400"
-                        />
-                      </div>
+                    <div className="space-y-4">
+                      <AcademicAndCareerFields
+                        role="servant"
+                        birthday={birthday}
+                        onBirthdayChange={setBirthday}
+                        birthdayRequired
+                        universitySelect={universitySelect}
+                        onUniversitySelectChange={setUniversitySelect}
+                        universityCustom={universityCustom}
+                        onUniversityCustomChange={setUniversityCustom}
+                        collegeSelect={collegeSelect}
+                        onCollegeSelectChange={setCollegeSelect}
+                        collegeCustom={collegeCustom}
+                        onCollegeCustomChange={setCollegeCustom}
+                        studyYear={studyYear}
+                        onStudyYearChange={setStudyYear}
+                        graduationYear={graduationYear}
+                        onGraduationYearChange={setGraduationYear}
+                        jobTitle={jobTitle}
+                        onJobTitleChange={setJobTitle}
+                        requireAcademicFields={false}
+                      />
                       <div>
                         <label className="block text-xs font-semibold text-[#1A1419] dark:text-stone-200 mb-1.5">
                           معلومات إضافية عن الخدمة
@@ -454,7 +517,7 @@ export function AuthPage({
                     <button
                       type="submit"
                       disabled={loading}
-                      className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-sm font-bold disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                      className="btn-luxury inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-sm font-bold disabled:opacity-60 cursor-pointer whitespace-nowrap"
                     >
                       {mode === 'login' && <LogIn className="w-4 h-4" />}
                       {mode === 'reset' && <KeyRound className="w-4 h-4" />}
@@ -505,7 +568,7 @@ export function AuthPage({
                       type="button"
                       disabled={loading}
                       onClick={handleGoogleSignIn}
-                      className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] hover:bg-[#F2ECE6] dark:hover:bg-[#251B2E] text-sm font-semibold text-[#1A1419] dark:text-[#F8F5F2] transition-colors cursor-pointer"
+                      className="btn-ghost-lift w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-[#DFD5CA] dark:border-[#32243A] bg-[#FAF8F5] dark:bg-[#1B1422] hover:bg-[#F2ECE6] dark:hover:bg-[#251B2E] text-sm font-semibold text-[#1A1419] dark:text-[#F8F5F2] cursor-pointer"
                     >
                       <Mail className="w-4 h-4 text-[#6D1D3A] dark:text-amber-300" />
                       <span>المتابعة بحساب Google</span>

@@ -91,7 +91,7 @@ export function PublicGallerySection() {
                     setSelectedAlbum(album);
                     setLightboxIndex(null);
                   }}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`btn-ghost-lift px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white shadow-sm'
                       : 'text-[#5C5057] dark:text-stone-400 hover:text-[#1A1419] dark:hover:text-white hover:bg-white dark:hover:bg-[#1F1729]'
@@ -118,7 +118,7 @@ export function PublicGallerySection() {
                 viewport={{ once: true, amount: 0.15 }}
                 transition={{ duration: 0.25 }}
                 onClick={() => setLightboxIndex(idx)}
-                className={`group relative overflow-hidden rounded-2xl border border-[#E5DDD5] dark:border-[#2C2033] bg-[#F2ECE6] dark:bg-[#140F1A] text-right cursor-pointer focus-visible:outline-2 focus-visible:outline-[#6D1D3A] ${
+                className={`card-elevated group relative overflow-hidden rounded-2xl border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/45 dark:hover:border-amber-400/45 bg-[#F2ECE6] dark:bg-[#140F1A] text-right cursor-pointer focus-visible:outline-2 focus-visible:outline-[#6D1D3A] ${
                   isFeatured ? 'sm:col-span-2 sm:row-span-2' : 'col-span-1 row-span-1'
                 }`}
               >
@@ -136,13 +136,13 @@ export function PublicGallerySection() {
                     onError={() =>
                       setFailedUrls((prev) => new Set(prev).add(photo.url))
                     }
-                    className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]"
+                    className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.04]"
                   />
                 )}
 
                 <div className="absolute inset-0 bg-gradient-to-t from-[#12080E]/88 via-[#12080E]/22 to-transparent opacity-80 group-hover:opacity-95 transition-opacity" />
 
-                <div className="absolute top-3 left-3 w-8 h-8 rounded-lg bg-black/50 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute top-3 left-3 w-8 h-8 rounded-lg bg-black/55 border border-white/20 text-white flex items-center justify-center opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200">
                   <Expand className="w-4 h-4" />
                 </div>
 
@@ -189,7 +189,7 @@ export function PublicGallerySection() {
                 type="button"
                 onClick={() => setLightboxIndex(null)}
                 aria-label="إغلاق العرض"
-                className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="btn-ghost-lift w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -204,7 +204,7 @@ export function PublicGallerySection() {
                   )
                 }
                 aria-label="الصورة السابقة"
-                className="absolute right-2 sm:right-6 z-10 w-11 h-11 rounded-xl bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="btn-ghost-lift absolute right-2 sm:right-6 z-10 w-11 h-11 rounded-xl bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center cursor-pointer"
               >
                 <ChevronRight className="w-6 h-6" />
               </button>
@@ -226,7 +226,7 @@ export function PublicGallerySection() {
                   setLightboxIndex((lightboxIndex + 1) % filteredPhotos.length)
                 }
                 aria-label="الصورة التالية"
-                className="absolute left-2 sm:left-6 z-10 w-11 h-11 rounded-xl bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="btn-ghost-lift absolute left-2 sm:left-6 z-10 w-11 h-11 rounded-xl bg-black/60 hover:bg-black/85 border border-white/15 text-white flex items-center justify-center cursor-pointer"
               >
                 <ChevronLeft className="w-6 h-6" />
               </button>

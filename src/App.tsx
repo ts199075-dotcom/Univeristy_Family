@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Intro3DSplash } from './components/Intro3DSplash';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -17,6 +17,32 @@ function AppRouter() {
   const { firebaseUser, profile, authReady, isApproved } = useAuth();
   const [route, setRoute] = useState<'landing' | 'auth' | 'portal'>('landing');
   const [authMode, setAuthMode] = useState<AuthMode>('login');
+
+  // If the user logs out, leaves the page, or loses session state, never stay on the portal route.
+  useEffect(() => {
+    if (!authReady) return;
+    if (!firebaseUser && route === 'portal') {
+      setRoute('landing');
+    }
+  }, [authReady, firebaseUser, route]);
+
+  // Also reset route on bfcache restore (pageshow.persisted) or pagehide exit.
+  useEffect(() => {
+    const resetOnExit = () => {
+      setRoute('landing');
+    };
+    const handlePageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted) {
+        setRoute('landing');
+      }
+    };
+    window.addEventListener('pagehide', resetOnExit);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pagehide', resetOnExit);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
 
   if (!authReady) {
     return (
@@ -51,7 +77,7 @@ function AppRouter() {
     if (firebaseUser && profile && isApproved) {
       return <PortalShell onViewLanding={() => setRoute('landing')} />;
     }
-    if (firebaseUser && profile && !isApproved) {
+    if (firebaseUser && (!profile || !isApproved)) {
       return <PendingStatusPage onBackHome={() => setRoute('landing')} />;
     }
     return (
@@ -65,7 +91,7 @@ function AppRouter() {
 
   return (
     <LandingPage
-      isAuthenticated={Boolean(firebaseUser && profile)}
+      isAuthenticated={Boolean(firebaseUser && profile && isApproved)}
       onEnterPortal={() => setRoute('portal')}
       onNavigateAuth={(mode) => {
         setAuthMode(mode);

@@ -6,13 +6,28 @@ import {
   CONSECUTIVE_ABSENCE_MESSAGE,
   evaluateConsecutiveAbsences,
 } from '../src/utils/attendanceLogic';
-import { findUpcomingBirthdays } from '../src/utils/birthdayLogic';
+import {
+  calculateAgeFromBirthday,
+  findUpcomingBirthdays,
+  getCairoDateParts,
+  getMsUntilNextCairoMidnight,
+} from '../src/utils/birthdayLogic';
+import {
+  EGYPTIAN_FACULTIES,
+  EGYPTIAN_JOBS,
+  EGYPTIAN_UNIVERSITIES,
+  OTHER_OPTION,
+  resolveCustomSelectValue,
+  splitSelectAndCustomValue,
+  STUDY_YEAR_OPTIONS,
+} from '../src/data/egyptianUniversities';
 import {
   gradeExamMcqs,
   isExamWindowOpen,
   validateQuestionTotalMarks,
 } from '../src/utils/examLogic';
 import { AttendanceRecord, CombinedUser, Exam, ExamQuestion, Meeting } from '../src/types/domain';
+import { HERO_BACKGROUND_IMAGE, INITIAL_PUBLIC_GALLERY } from '../src/data/publicGallerySeed';
 
 describe('Calendar Friday Generator (اللقاءات والاجتماعات)', () => {
   it('generates every real calendar Friday in 2026 accurately', () => {
@@ -130,7 +145,7 @@ describe('Consecutive Absence Detection & Care Automation', () => {
   });
 });
 
-describe('Birthday Detection & Deduplication', () => {
+describe('Birthday Detection, Auto-Age Calculation & University/College Catalogs', () => {
   const mkUser = (
     uid: string,
     fullName: string,
@@ -170,6 +185,58 @@ describe('Birthday Detection & Deduplication', () => {
     expect(upcoming[1].daysUntil).toBe(7);
     expect(upcoming[1].turningAge).toBe(24);
     expect(upcoming[1].dedupeKey).toBe('birthday_u2_2027');
+  });
+
+  it('calculates exact current age from birthday including month/day boundary and rejects invalid dates', () => {
+    const ref = new Date(2026, 5, 15); // June 15, 2026
+    expect(calculateAgeFromBirthday('2004-06-15', ref)).toBe(22);
+    expect(calculateAgeFromBirthday('2004-06-16', ref)).toBe(21);
+    expect(calculateAgeFromBirthday('2004-02-30', ref)).toBeUndefined();
+    expect(calculateAgeFromBirthday('2025-01-01', ref)).toBeUndefined(); // < 5 yrs
+    expect(calculateAgeFromBirthday('', ref)).toBeUndefined();
+  });
+
+  it('lists Egyptian universities, faculties & jobs ending with أخرى and resolves custom entries accurately', () => {
+    expect(EGYPTIAN_UNIVERSITIES.length).toBeGreaterThan(50);
+    expect(EGYPTIAN_FACULTIES.length).toBeGreaterThan(35);
+    expect(EGYPTIAN_JOBS.length).toBeGreaterThan(25);
+    expect(EGYPTIAN_UNIVERSITIES[EGYPTIAN_UNIVERSITIES.length - 1]).toBe(OTHER_OPTION);
+    expect(EGYPTIAN_FACULTIES[EGYPTIAN_FACULTIES.length - 1]).toBe(OTHER_OPTION);
+    expect(EGYPTIAN_JOBS[EGYPTIAN_JOBS.length - 1]).toBe(OTHER_OPTION);
+    expect(STUDY_YEAR_OPTIONS).toContain('الفرقة الأولى');
+    expect(STUDY_YEAR_OPTIONS).toContain('الفرقة الرابعة');
+
+    expect(resolveCustomSelectValue('جامعة القاهرة', 'anything')).toBe('جامعة القاهرة');
+    expect(resolveCustomSelectValue(OTHER_OPTION, '  جامعة خاصة جديدة  ')).toBe('جامعة خاصة جديدة');
+    expect(resolveCustomSelectValue(OTHER_OPTION, '  مستشار تطوير أعمال  ')).toBe('مستشار تطوير أعمال');
+
+    expect(splitSelectAndCustomValue('جامعة عين شمس', EGYPTIAN_UNIVERSITIES)).toEqual({
+      selected: 'جامعة عين شمس',
+      custom: '',
+    });
+    expect(splitSelectAndCustomValue('أكاديمية مخصصة', EGYPTIAN_UNIVERSITIES)).toEqual({
+      selected: OTHER_OPTION,
+      custom: 'أكاديمية مخصصة',
+    });
+    expect(splitSelectAndCustomValue('صيدلي', EGYPTIAN_JOBS)).toEqual({
+      selected: 'صيدلي',
+      custom: '',
+    });
+    expect(splitSelectAndCustomValue('مهنة مخصصة نادرة', EGYPTIAN_JOBS)).toEqual({
+      selected: OTHER_OPTION,
+      custom: 'مهنة مخصصة نادرة',
+    });
+  });
+
+  it('computes Cairo calendar parts and milliseconds until next Cairo midnight cleanly', () => {
+    const sampleUtc = new Date(Date.UTC(2026, 5, 15, 20, 59, 58)); // 23:59:58 Cairo (UTC+3 DST) or 22:59:58
+    const parts = getCairoDateParts(sampleUtc);
+    expect(parts.year).toBe(2026);
+    expect(parts.month).toBe(6);
+    expect(parts.day).toBe(15);
+    const msLeft = getMsUntilNextCairoMidnight(sampleUtc);
+    expect(msLeft).toBeGreaterThanOrEqual(2000);
+    expect(msLeft).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 2000);
   });
 });
 
@@ -262,9 +329,12 @@ describe('Online Examination Grading, Marks Validation & Scheduling', () => {
   });
 });
 
-describe('Security Rules & Public Media Separation Invariants', () => {
+describe('Security Rules, Auth Session Exit & Server RBAC Invariants', () => {
   const rulesText = fs.readFileSync(path.resolve(__dirname, '../firestore.rules'), 'utf-8');
   const storageRulesText = fs.readFileSync(path.resolve(__dirname, '../storage.rules'), 'utf-8');
+  const firebaseLibText = fs.readFileSync(path.resolve(__dirname, '../src/lib/firebase.ts'), 'utf-8');
+  const authCtxText = fs.readFileSync(path.resolve(__dirname, '../src/contexts/AuthContext.tsx'), 'utf-8');
+  const serverText = fs.readFileSync(path.resolve(__dirname, '../server.ts'), 'utf-8');
 
   it('enforces default-deny safety net and strict approval checks across private collections', () => {
     expect(rulesText).toContain('match /{document=**} {\n      allow read, write: if false;\n    }');
@@ -280,5 +350,38 @@ describe('Security Rules & Public Media Separation Invariants', () => {
     expect(storageRulesText).toContain('request.auth != null');
     expect(storageRulesText).toContain('allow read: if isSignedIn();');
     expect(storageRulesText).toContain('allow read, write: if false;');
+  });
+
+  it('enforces in-memory auth persistence, exit session clearing, and server-side RBAC checks', () => {
+    expect(firebaseLibText).toContain('inMemoryPersistence');
+    expect(authCtxText).toContain("window.addEventListener('pagehide'");
+    expect(authCtxText).toContain("window.addEventListener('pageshow'");
+    expect(serverText).toContain('fetchCallerAccessProfile');
+    expect(serverText).toContain('!access.approved');
+    expect(serverText).toContain('/api/public-gallery-upload');
+    expect(serverText).toContain('!access.isSecretary');
+    expect(rulesText).toContain('isApprovedServant()');
+  });
+
+  it('verifies all seeded hero, gallery, and PWA static assets exist on disk', () => {
+    const publicDir = path.resolve(__dirname, '../public');
+    const heroFile = path.join(publicDir, HERO_BACKGROUND_IMAGE.replace(/^\//, ''));
+    expect(fs.existsSync(heroFile)).toBe(true);
+
+    for (const item of INITIAL_PUBLIC_GALLERY) {
+      const assetPath = path.join(publicDir, item.url.replace(/^\//, ''));
+      expect(fs.existsSync(assetPath)).toBe(true);
+    }
+
+    expect(fs.existsSync(path.join(publicDir, 'icon.svg'))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, 'apple-touch-icon.png'))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, 'pwa-192x192.png'))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, 'pwa-512x512.png'))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, 'pwa-maskable-512x512.png'))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, 'firebase-messaging-sw.js'))).toBe(true);
+
+    const viteConfigText = fs.readFileSync(path.resolve(__dirname, '../vite.config.ts'), 'utf-8');
+    expect(viteConfigText).toContain('VitePWA');
+    expect(viteConfigText).toContain('manifest:');
   });
 });

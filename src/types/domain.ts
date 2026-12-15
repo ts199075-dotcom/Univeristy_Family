@@ -8,6 +8,9 @@ export interface UserProfile {
   category: UserRole;
   status: AccountStatus;
   academicYear?: string;
+  university?: string;
+  college?: string;
+  studyYear?: string;
   assignedServantId?: string;
   photoUrl?: string;
   createdAt: string;
@@ -19,6 +22,8 @@ export interface UserPrivateInfo {
   email: string;
   phone?: string;
   birthday?: string; // YYYY-MM-DD
+  age?: number;
+  jobTitle?: string;
   confessionFather?: string;
   serviceNotes?: string;
   fcmToken?: string;
@@ -36,7 +41,12 @@ export interface RegistrationRequest {
   phone?: string;
   requestedRole: 'servant' | 'student' | 'graduate';
   academicYear?: string;
+  university?: string;
+  college?: string;
+  studyYear?: string;
+  jobTitle?: string;
   birthday?: string;
+  age?: number;
   confessionFather?: string;
   notes?: string;
   status: 'pending' | 'approved' | 'rejected';

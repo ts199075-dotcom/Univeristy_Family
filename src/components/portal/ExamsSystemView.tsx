@@ -11,6 +11,7 @@ import {
   Plus,
   ShieldAlert,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AcademicYear,
@@ -60,6 +61,7 @@ export function ExamsSystemView({
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [confirmDeleteExam, setConfirmDeleteExam] = useState<Exam | null>(null);
 
   // Create / Edit Exam Form
   const [showExamForm, setShowExamForm] = useState(false);
@@ -123,6 +125,11 @@ export function ExamsSystemView({
   // -------------------------------------------------------------------------
   // Exam Management Handlers
   // -------------------------------------------------------------------------
+  const toLocalDateTimeInput = (d: Date) => {
+    const tzOffsetMs = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - tzOffsetMs).toISOString().slice(0, 16);
+  };
+
   const openCreateExam = () => {
     setSelectedExam(null);
     setExTitle('');
@@ -131,8 +138,8 @@ export function ExamsSystemView({
     setExYearId(years[0]?.id || '');
     const now = new Date();
     const nextWeek = new Date(now.getTime() + 7 * 86400000);
-    setExStartAt(now.toISOString().slice(0, 16));
-    setExEndAt(nextWeek.toISOString().slice(0, 16));
+    setExStartAt(toLocalDateTimeInput(now));
+    setExEndAt(toLocalDateTimeInput(nextWeek));
     setExDuration(30);
     setExTotalMarks(100);
     setExPassingMarks(50);
@@ -143,82 +150,102 @@ export function ExamsSystemView({
   const handleSaveExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || !exYearId) return;
-    const now = new Date().toISOString();
-    const id = selectedExam?.id || makeId('exam');
-    const examObj: Exam = {
-      id,
-      title: exTitle.trim(),
-      description: exDesc.trim(),
-      instructions: exInstructions.trim(),
-      academicYearId: exYearId,
-      startAt: new Date(exStartAt).toISOString(),
-      endAt: new Date(exEndAt).toISOString(),
-      durationMinutes: Number(exDuration),
-      totalMarks: Number(exTotalMarks),
-      passingMarks: Number(exPassingMarks),
-      available: exAvailable,
-      resultsPublished: selectedExam?.resultsPublished || false,
-      createdBy: selectedExam?.createdBy || profile.uid,
-      createdAt: selectedExam?.createdAt || now,
-      updatedAt: now,
-    };
-    await saveExam(examObj);
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: selectedExam ? `تعديل امتحان (${examObj.title})` : `إنشاء امتحان جديد (${examObj.title})`,
-      targetCollection: 'exams',
-      targetId: id,
-    });
-    setShowExamForm(false);
-    setSelectedExam(examObj);
-    setQuestions(await fetchExamQuestions(id));
-    setViewMode('manage');
-    await onRefresh();
+    setErrorMsg('');
+    try {
+      const now = new Date().toISOString();
+      const id = selectedExam?.id || makeId('exam');
+      const examObj: Exam = {
+        id,
+        title: exTitle.trim(),
+        description: exDesc.trim(),
+        instructions: exInstructions.trim(),
+        academicYearId: exYearId,
+        startAt: new Date(exStartAt).toISOString(),
+        endAt: new Date(exEndAt).toISOString(),
+        durationMinutes: Number(exDuration),
+        totalMarks: Number(exTotalMarks),
+        passingMarks: Number(exPassingMarks),
+        available: exAvailable,
+        resultsPublished: selectedExam?.resultsPublished || false,
+        createdBy: selectedExam?.createdBy || profile.uid,
+        createdAt: selectedExam?.createdAt || now,
+        updatedAt: now,
+      };
+      await saveExam(examObj);
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: selectedExam ? `تعديل امتحان (${examObj.title})` : `إنشاء امتحان جديد (${examObj.title})`,
+        targetCollection: 'exams',
+        targetId: id,
+      });
+      setShowExamForm(false);
+      setSelectedExam(examObj);
+      setQuestions(await fetchExamQuestions(id));
+      setViewMode('manage');
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الامتحان.');
+    }
   };
 
   const openManageQuestions = async (ex: Exam) => {
-    setSelectedExam(ex);
-    setQuestions(await fetchExamQuestions(ex.id));
-    setViewMode('manage');
+    setErrorMsg('');
+    try {
+      setSelectedExam(ex);
+      setQuestions(await fetchExamQuestions(ex.id));
+      setViewMode('manage');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل أسئلة الامتحان.');
+    }
   };
 
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedExam) return;
-    const qObj: ExamQuestion = {
-      id: editingQId || makeId('q'),
-      examId: selectedExam.id,
-      order: editingQId
-        ? questions.find((x) => x.id === editingQId)?.order ?? questions.length
-        : questions.length,
-      type: qType,
-      prompt: qPrompt.trim(),
-      marks: Number(qMarks),
-      ...(qType === 'mcq'
-        ? {
-            options: qOptions.map((o) => o.trim()).filter(Boolean),
-            correctOptionIndex: Number(qCorrectIdx),
-            explanation: qExplanation.trim(),
-          }
-        : {}),
-    };
-    await saveExamQuestion(qObj);
-    setQPrompt('');
-    setQOptions(['', '', '', '']);
-    setQCorrectIdx(0);
-    setQExplanation('');
-    setEditingQId(null);
-    setQuestions(await fetchExamQuestions(selectedExam.id));
+    setErrorMsg('');
+    try {
+      const qObj: ExamQuestion = {
+        id: editingQId || makeId('q'),
+        examId: selectedExam.id,
+        order: editingQId
+          ? questions.find((x) => x.id === editingQId)?.order ?? questions.length
+          : questions.length,
+        type: qType,
+        prompt: qPrompt.trim(),
+        marks: Number(qMarks),
+        ...(qType === 'mcq'
+          ? {
+              options: qOptions.map((o) => o.trim()).filter(Boolean),
+              correctOptionIndex: Number(qCorrectIdx),
+              explanation: qExplanation.trim(),
+            }
+          : {}),
+      };
+      await saveExamQuestion(qObj);
+      setQPrompt('');
+      setQOptions(['', '', '', '']);
+      setQCorrectIdx(0);
+      setQExplanation('');
+      setEditingQId(null);
+      setQuestions(await fetchExamQuestions(selectedExam.id));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ السؤال.');
+    }
   };
 
   const handleReorderQuestion = async (idx: number, dir: -1 | 1) => {
     const swapIdx = idx + dir;
     if (swapIdx < 0 || swapIdx >= questions.length || !selectedExam) return;
-    const a = { ...questions[idx], order: swapIdx };
-    const b = { ...questions[swapIdx], order: idx };
-    await Promise.all([saveExamQuestion(a), saveExamQuestion(b)]);
-    setQuestions(await fetchExamQuestions(selectedExam.id));
+    setErrorMsg('');
+    try {
+      const a = { ...questions[idx], order: swapIdx };
+      const b = { ...questions[swapIdx], order: idx };
+      await Promise.all([saveExamQuestion(a), saveExamQuestion(b)]);
+      setQuestions(await fetchExamQuestions(selectedExam.id));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إعادة ترتيب الأسئلة.');
+    }
   };
 
   // -------------------------------------------------------------------------
@@ -370,6 +397,8 @@ export function ExamsSystemView({
           data.serverReceipt
         );
         setLockedNotice('تم تسليم الامتحان بنجاح وإغلاق المحاولة.');
+      } else {
+        setErrorMsg(data.error || 'تعذر تسليم الامتحان.');
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'تعذر تسليم الامتحان.');
@@ -505,43 +534,53 @@ export function ExamsSystemView({
   // Grading & Publishing Console
   // -------------------------------------------------------------------------
   const openGrading = async (ex: Exam) => {
-    setSelectedExam(ex);
-    const [qs, atts] = await Promise.all([
-      fetchExamQuestions(ex.id),
-      fetchExamAttemptsByExam(ex.id),
-    ]);
-    setQuestions(qs);
-    setExamAttempts(atts);
-    setViewMode('grading');
+    setErrorMsg('');
+    try {
+      setSelectedExam(ex);
+      const [qs, atts] = await Promise.all([
+        fetchExamQuestions(ex.id),
+        fetchExamAttemptsByExam(ex.id),
+      ]);
+      setQuestions(qs);
+      setExamAttempts(atts);
+      setViewMode('grading');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر فتح شاشة التصحيح.');
+    }
   };
 
   const handleSaveEssayAndApprove = async (resObj: ExamResult, approve: boolean) => {
     if (!profile || !selectedExam) return;
-    const essayScore = Number(essayScores[resObj.id] ?? resObj.essayScore);
-    const totalScore = resObj.mcqScore + essayScore;
-    const updated: ExamResult = {
-      ...resObj,
-      essayScore,
-      totalScore,
-      passed: totalScore >= selectedExam.passingMarks,
-      essayGraded: true,
-      approved: isSecretary ? approve : resObj.approved,
-      gradedBy: profile.uid,
-      updatedAt: new Date().toISOString(),
-    };
-    await saveExamResult(updated);
-    if (isSecretary && approve) {
-      await saveExam({ ...selectedExam, resultsPublished: true, updatedAt: new Date().toISOString() });
+    setErrorMsg('');
+    try {
+      const essayScore = Number(essayScores[resObj.id] ?? resObj.essayScore);
+      const totalScore = resObj.mcqScore + essayScore;
+      const updated: ExamResult = {
+        ...resObj,
+        essayScore,
+        totalScore,
+        passed: totalScore >= selectedExam.passingMarks,
+        essayGraded: true,
+        approved: isSecretary ? approve : resObj.approved,
+        gradedBy: profile.uid,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveExamResult(updated);
+      if (isSecretary && approve) {
+        await saveExam({ ...selectedExam, resultsPublished: true, updatedAt: new Date().toISOString() });
+      }
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: `تصحيح واعتماد نتيجة (${resObj.userName}) في ${selectedExam.title}`,
+        targetCollection: 'examResults',
+        targetId: resObj.id,
+      });
+      setFeedback(`تم حفظ درجة ${resObj.userName} (${totalScore}/${resObj.maxMarks}).`);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الدرجة.');
     }
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: `تصحيح واعتماد نتيجة (${resObj.userName}) في ${selectedExam.title}`,
-      targetCollection: 'examResults',
-      targetId: resObj.id,
-    });
-    setFeedback(`تم حفظ درجة ${resObj.userName} (${totalScore}/${resObj.maxMarks}).`);
-    await onRefresh();
   };
 
   // -------------------------------------------------------------------------
@@ -555,6 +594,14 @@ export function ExamsSystemView({
 
     return (
       <div className="max-w-4xl mx-auto space-y-6">
+        {errorMsg && (
+          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         <div className="bg-[#220915] border border-[#2C2033] text-white rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-xs text-[#FCD34D] font-semibold">الامتحان الإلكتروني المحمي</div>
@@ -612,9 +659,10 @@ export function ExamsSystemView({
                 if (document.fullscreenElement) {
                   document.exitFullscreen().catch(() => {});
                 }
+                setErrorMsg('');
                 setViewMode('list');
               }}
-              className="px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer transition-colors"
+              className="btn-luxury px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer"
             >
               العودة لقائمة الامتحانات
             </button>
@@ -712,7 +760,7 @@ export function ExamsSystemView({
                       type="button"
                       disabled={currentQIdx === 0}
                       onClick={() => setCurrentQIdx((i) => Math.max(0, i - 1))}
-                      className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      className="btn-ghost-lift px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold disabled:opacity-40 cursor-pointer"
                     >
                       السابق
                     </button>
@@ -722,7 +770,7 @@ export function ExamsSystemView({
                       onClick={() =>
                         setCurrentQIdx((i) => Math.min(questions.length - 1, i + 1))
                       }
-                      className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      className="btn-ghost-lift px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold disabled:opacity-40 cursor-pointer"
                     >
                       التالي
                     </button>
@@ -731,7 +779,7 @@ export function ExamsSystemView({
                   <button
                     type="button"
                     onClick={handleManualSubmit}
-                    className="px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer transition-colors"
+                    className="btn-luxury px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer"
                   >
                     تسليم الامتحان نهائياً
                   </button>
@@ -763,8 +811,11 @@ export function ExamsSystemView({
           </div>
           <button
             type="button"
-            onClick={() => setViewMode('list')}
-            className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold cursor-pointer"
+            onClick={() => {
+              setErrorMsg('');
+              setViewMode('list');
+            }}
+            className="btn-ghost-lift px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold cursor-pointer"
           >
             رجوع للامتحانات
           </button>
@@ -773,6 +824,15 @@ export function ExamsSystemView({
         {feedback && (
           <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100">
             {feedback}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -906,12 +966,24 @@ export function ExamsSystemView({
           </div>
           <button
             type="button"
-            onClick={() => setViewMode('list')}
-            className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold cursor-pointer"
+            onClick={() => {
+              setErrorMsg('');
+              setViewMode('list');
+            }}
+            className="btn-ghost-lift px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] text-xs font-semibold cursor-pointer"
           >
             العودة لقائمة الامتحانات
           </button>
         </div>
+
+        {errorMsg && (
+          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
@@ -1003,7 +1075,7 @@ export function ExamsSystemView({
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer transition-colors"
+              className="btn-luxury w-full py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer"
             >
               {editingQId ? 'تحديث السؤال' : 'إضافة السؤال'}
             </button>
@@ -1018,7 +1090,7 @@ export function ExamsSystemView({
               questions.map((q, idx) => (
                 <div
                   key={q.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex items-start justify-between gap-4"
+                  className="card-elevated p-4 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex items-start justify-between gap-4"
                 >
                   <div className="space-y-1 text-xs">
                     <div className="font-bold text-[#1A1419] dark:text-[#F8F5F2]">
@@ -1035,14 +1107,14 @@ export function ExamsSystemView({
                     <button
                       type="button"
                       onClick={() => handleReorderQuestion(idx, -1)}
-                      className="p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#5C5057] dark:text-[#B5A7B0] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
+                      className="btn-ghost-lift p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#5C5057] dark:text-[#B5A7B0] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleReorderQuestion(idx, 1)}
-                      className="p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#5C5057] dark:text-[#B5A7B0] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
+                      className="btn-ghost-lift p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#5C5057] dark:text-[#B5A7B0] hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -1057,17 +1129,22 @@ export function ExamsSystemView({
                         setQCorrectIdx(q.correctOptionIndex || 0);
                         setQExplanation(q.explanation || '');
                       }}
-                      className="p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#6D1D3A] dark:text-amber-400 hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
+                      className="btn-ghost-lift p-1.5 rounded-lg border border-[#E5DDD5] dark:border-[#2C2033] text-[#6D1D3A] dark:text-amber-400 hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={async () => {
-                        await deleteExamQuestion(q.id);
-                        setQuestions(await fetchExamQuestions(selectedExam.id));
+                        setErrorMsg('');
+                        try {
+                          await deleteExamQuestion(q.id);
+                          setQuestions(await fetchExamQuestions(selectedExam.id));
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف السؤال.');
+                        }
                       }}
-                      className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                      className="btn-ghost-lift p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1100,17 +1177,20 @@ export function ExamsSystemView({
           <button
             type="button"
             onClick={openCreateExam}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer whitespace-nowrap self-start transition-colors"
+            className="btn-luxury group inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer whitespace-nowrap self-start"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 transition-transform duration-200 group-hover:rotate-90" />
             <span>إنشاء امتحان جديد</span>
           </button>
         )}
       </div>
 
       {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200">
-          {errorMsg}
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-2">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -1128,7 +1208,7 @@ export function ExamsSystemView({
             return (
               <div
                 key={ex.id}
-                className="p-6 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex flex-col justify-between gap-4"
+                className="card-elevated p-6 rounded-2xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex flex-col justify-between gap-4"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -1163,7 +1243,7 @@ export function ExamsSystemView({
                     type="button"
                     disabled={!win.open}
                     onClick={() => startOrResumeExam(ex)}
-                    className="px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold disabled:opacity-45 cursor-pointer transition-colors"
+                    className="btn-luxury px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold disabled:opacity-45 cursor-pointer"
                   >
                     {win.open ? 'بدء / استئناف الامتحان' : 'غير متاح حالياً'}
                   </button>
@@ -1173,25 +1253,23 @@ export function ExamsSystemView({
                       <button
                         type="button"
                         onClick={() => openManageQuestions(ex)}
-                        className="px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] text-xs font-semibold hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
+                        className="btn-ghost-lift px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] text-xs font-semibold hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
                       >
                         الأسئلة
                       </button>
                       <button
                         type="button"
                         onClick={() => openGrading(ex)}
-                        className="px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] text-xs font-semibold hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
+                        className="btn-ghost-lift px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-[#1A1419] dark:text-[#F8F5F2] text-xs font-semibold hover:bg-[#FAF8F5] dark:hover:bg-[#24192E] cursor-pointer"
                       >
                         التصحيح والنتائج
                       </button>
                       {isSecretary && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deleteExam(ex.id);
-                            await onRefresh();
-                          }}
-                          className="p-2 rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          onClick={() => setConfirmDeleteExam(ex)}
+                          className="btn-ghost-lift p-2 rounded-xl border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          title="حذف الامتحان"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1405,6 +1483,53 @@ export function ExamsSystemView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Exam Confirmation Modal */}
+      {confirmDeleteExam && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تأكيد حذف الامتحان"
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h2 className="text-base font-bold text-[#1A1419] dark:text-[#F8F5F2]">
+              تأكيد حذف الامتحان
+            </h2>
+            <p className="text-xs text-[#5C5057] dark:text-[#B5A7B0] leading-relaxed">
+              هل تريد حذف امتحان{' '}
+              <span className="font-bold text-[#6D1D3A] dark:text-amber-300">
+                {confirmDeleteExam.title}
+              </span>
+              ؟
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteExam(null)}
+                className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-xs font-semibold text-[#1A1419] dark:text-[#F8F5F2] cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await deleteExam(confirmDeleteExam.id);
+                    setConfirmDeleteExam(null);
+                    await onRefresh();
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف الامتحان.');
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                تأكيد الحذف
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

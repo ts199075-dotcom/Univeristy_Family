@@ -3,6 +3,9 @@ import {
   Archive,
   BookOpen,
   Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   Edit3,
@@ -17,10 +20,14 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Users,
+  UserX,
   X,
 } from 'lucide-react';
 import {
   AcademicYear,
+  AttendanceRecord,
+  CombinedUser,
   MediaType,
   Meeting,
   MeetingMedia,
@@ -30,6 +37,7 @@ import { formatArabicDate, getFridaysInRange } from '../../utils/fridays';
 import {
   deleteMeeting,
   deleteMeetingMedia,
+  fetchAttendanceByMeeting,
   fetchMeetingMedia,
   fetchMeetingsByYear,
   logActivity,
@@ -43,6 +51,7 @@ import {
 
 interface MeetingsManagerViewProps {
   years: AcademicYear[];
+  users?: CombinedUser[];
   onRefreshGlobal: () => Promise<void>;
 }
 
@@ -64,6 +73,7 @@ function formatFileSize(bytes?: number): string {
 
 export function MeetingsManagerView({
   years,
+  users = [],
   onRefreshGlobal,
 }: MeetingsManagerViewProps) {
   const { profile, isSecretary, hasPermission } = useAuth();
@@ -80,6 +90,8 @@ export function MeetingsManagerView({
     isApprovedServant ||
     hasPermission('canUploadFiles') ||
     canEdit;
+  const canViewAttendanceSummary =
+    isSecretary || isApprovedServant || hasPermission('canManageAttendance');
   const canDeleteMeeting =
     isSecretary || hasPermission('canDeleteMeetingContent');
   const canDeleteMediaItem = (m: MeetingMedia) =>
@@ -92,6 +104,9 @@ export function MeetingsManagerView({
   const [yearMeetings, setYearMeetings] = useState<Meeting[]>([]);
   const [selectedFriday, setSelectedFriday] = useState<string | null>(null);
   const [activeMedia, setActiveMedia] = useState<MeetingMedia[]>([]);
+  const [meetingAttendance, setMeetingAttendance] = useState<AttendanceRecord[]>([]);
+  const [loadingMeetingAttendance, setLoadingMeetingAttendance] = useState(false);
+  const [showAttendanceBreakdown, setShowAttendanceBreakdown] = useState(false);
   const [detailTab, setDetailTab] = useState<
     'lesson' | 'pdfs' | 'media' | 'notes'
   >('lesson');
@@ -131,7 +146,9 @@ export function MeetingsManagerView({
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [previewMedia, setPreviewMedia] = useState<MeetingMedia | null>(null);
+  const [confirmDeleteMeeting, setConfirmDeleteMeeting] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     return () => {
@@ -159,8 +176,12 @@ export function MeetingsManagerView({
 
   const loadYearMeetings = async (yId: string) => {
     if (!yId) return;
-    const list = await fetchMeetingsByYear(yId);
-    setYearMeetings(list);
+    try {
+      const list = await fetchMeetingsByYear(yId);
+      setYearMeetings(list);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل اللقاءات.');
+    }
   };
 
   useEffect(() => {
@@ -175,6 +196,10 @@ export function MeetingsManagerView({
     return getFridaysInRange(selectedYear.startDate, selectedYear.endDate);
   }, [selectedYear]);
 
+  const publishedMeetingsSorted = useMemo(() => {
+    return [...yearMeetings].sort((a, b) => b.date.localeCompare(a.date));
+  }, [yearMeetings]);
+
   const meetingByDate = useMemo(() => {
     const map = new Map<string, Meeting>();
     for (const m of yearMeetings) {
@@ -187,6 +212,36 @@ export function MeetingsManagerView({
     if (!selectedFriday) return null;
     return meetingByDate.get(selectedFriday) || null;
   }, [selectedFriday, meetingByDate]);
+
+  useEffect(() => {
+    if (
+      !canCreate &&
+      !canEdit &&
+      publishedMeetingsSorted.length > 0 &&
+      (!selectedFriday || !meetingByDate.has(selectedFriday))
+    ) {
+      setSelectedFriday(publishedMeetingsSorted[0].date);
+    }
+  }, [canCreate, canEdit, publishedMeetingsSorted, selectedFriday, meetingByDate]);
+
+  const attendanceSummary = useMemo(() => {
+    const presentRecords = meetingAttendance.filter((r) => r.present);
+    const absentRecords = meetingAttendance.filter((r) => !r.present);
+    const recordedTotal = meetingAttendance.length;
+    const approvedMembers = users.filter(
+      (u) => u.status === 'approved' && (u.role === 'student' || u.role === 'graduate')
+    );
+    const rate =
+      recordedTotal > 0 ? Math.round((presentRecords.length / recordedTotal) * 100) : 0;
+
+    return {
+      recordedTotal,
+      presentRecords,
+      absentRecords,
+      approvedMembersCount: approvedMembers.length,
+      rate,
+    };
+  }, [meetingAttendance, users]);
 
   const clearPendingUploads = () => {
     setPendingUploads((prev) => {
@@ -202,6 +257,7 @@ export function MeetingsManagerView({
     setFormError('');
     setUploadError('');
     setSaveStatusText('');
+    setShowAttendanceBreakdown(false);
 
     if (currentMeeting) {
       setLessonTitle(currentMeeting.lessonTitle || '');
@@ -217,12 +273,21 @@ export function MeetingsManagerView({
       setSpecialActivities(currentMeeting.specialActivities || '');
       setIsEditingMeeting(false);
       fetchMeetingMedia(currentMeeting.id).then(setActiveMedia);
+      if (canViewAttendanceSummary) {
+        setLoadingMeetingAttendance(true);
+        fetchAttendanceByMeeting(currentMeeting.id)
+          .then(setMeetingAttendance)
+          .catch(() => setMeetingAttendance([]))
+          .finally(() => setLoadingMeetingAttendance(false));
+      } else {
+        setMeetingAttendance([]);
+      }
     } else if (selectedFriday) {
       setLessonTitle(`لقاء الجمعة — ${formatArabicDate(selectedFriday)}`);
       setLessonDesc('');
       setSpeakerName('');
       setMeetingTime('كل جمعة الساعة 6:00 مساءً');
-      setLocation('قاعة اجتماع أسرة الجامعة بالكنيسة');
+      setLocation('كنيسة الأمير');
       setBibleVerse('');
       setHymns('');
       setSpiritualContent('');
@@ -230,9 +295,10 @@ export function MeetingsManagerView({
       setNotes('');
       setSpecialActivities('');
       setActiveMedia([]);
+      setMeetingAttendance([]);
       setIsEditingMeeting(canCreate);
     }
-  }, [currentMeeting, selectedFriday, canCreate]);
+  }, [currentMeeting, selectedFriday, canCreate, canViewAttendanceSummary]);
 
   const handleQueueFiles = (
     type: MediaType,
@@ -286,49 +352,60 @@ export function MeetingsManagerView({
   const handleCreateYear = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || !isSecretary) return;
-    const now = new Date().toISOString();
-    const id = `year_${yearNumber}_${Date.now().toString(36)}`;
-    const newYear: AcademicYear = {
-      id,
-      label: yearLabel.trim(),
-      yearNumber: Number(yearNumber),
-      startDate: yearStart,
-      endDate: yearEnd,
-      archived: false,
-      createdBy: profile.uid,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await saveAcademicYear(newYear);
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: `إنشاء سنة دراسية جديدة (${newYear.label})`,
-      targetCollection: 'academicYears',
-      targetId: id,
-    });
-    setShowYearModal(false);
-    setSelectedYearId(id);
-    await onRefreshGlobal();
+    setErrorMsg('');
+    try {
+      const now = new Date().toISOString();
+      const id = `year_${yearNumber}_${Date.now().toString(36)}`;
+      const newYear: AcademicYear = {
+        id,
+        label: yearLabel.trim(),
+        yearNumber: Number(yearNumber),
+        startDate: yearStart,
+        endDate: yearEnd,
+        archived: false,
+        createdBy: profile.uid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveAcademicYear(newYear);
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: `إنشاء سنة دراسية جديدة (${newYear.label})`,
+        targetCollection: 'academicYears',
+        targetId: id,
+      });
+      setShowYearModal(false);
+      setSelectedYearId(id);
+      setFeedback(`تم إنشاء السنة الدراسية ${newYear.label} بنجاح.`);
+      await onRefreshGlobal();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر إنشاء السنة الدراسية.');
+    }
   };
 
   const handleToggleArchiveYear = async (yr: AcademicYear) => {
     if (!profile || !isSecretary) return;
-    await saveAcademicYear({
-      ...yr,
-      archived: !yr.archived,
-      updatedAt: new Date().toISOString(),
-    });
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: yr.archived
-        ? `إلغاء أرشفة عام ${yr.label}`
-        : `أرشفة عام ${yr.label}`,
-      targetCollection: 'academicYears',
-      targetId: yr.id,
-    });
-    await onRefreshGlobal();
+    setErrorMsg('');
+    try {
+      await saveAcademicYear({
+        ...yr,
+        archived: !yr.archived,
+        updatedAt: new Date().toISOString(),
+      });
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: yr.archived
+          ? `إلغاء أرشفة عام ${yr.label}`
+          : `أرشفة عام ${yr.label}`,
+        targetCollection: 'academicYears',
+        targetId: yr.id,
+      });
+      await onRefreshGlobal();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحديث حالة أرشفة السنة.');
+    }
   };
 
   const handleSaveMeeting = async (e: React.FormEvent) => {
@@ -444,17 +521,24 @@ export function MeetingsManagerView({
 
   const handleDeleteMeeting = async () => {
     if (!profile || !currentMeeting || !canDeleteMeeting) return;
-    await deleteMeeting(currentMeeting.id);
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: `حذف سجل لقاء ${currentMeeting.date}`,
-      targetCollection: 'meetings',
-      targetId: currentMeeting.id,
-    });
-    setSelectedFriday(null);
-    if (selectedYear) await loadYearMeetings(selectedYear.id);
-    await onRefreshGlobal();
+    setErrorMsg('');
+    try {
+      await deleteMeeting(currentMeeting.id);
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: `حذف سجل لقاء ${currentMeeting.date}`,
+        targetCollection: 'meetings',
+        targetId: currentMeeting.id,
+      });
+      setConfirmDeleteMeeting(false);
+      setSelectedFriday(null);
+      setFeedback('تم حذف سجل اللقاء بنجاح.');
+      if (selectedYear) await loadYearMeetings(selectedYear.id);
+      await onRefreshGlobal();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف سجل اللقاء.');
+    }
   };
 
   const handleDirectUpload = async (
@@ -532,39 +616,49 @@ export function MeetingsManagerView({
 
   const handlePublishPhotoToPublic = async (media: MeetingMedia) => {
     if (!profile || !isSecretary || media.type !== 'photo') return;
-    await saveMeetingMedia({ ...media, isPublic: true });
-    await publishToPublicGallery({
-      id: `pub_${media.id}`,
-      title: media.title,
-      album: 'اللقاءات الأسبوعية',
-      dateLabel: currentMeeting?.date || '',
-      url: media.url,
-      published: true,
-      publishedBy: profile.uid,
-      createdAt: new Date().toISOString(),
-    });
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: `نشر صورة من لقاء ${currentMeeting?.date || ''} إلى المعرض العام`,
-      targetCollection: 'publicGallery',
-      targetId: `pub_${media.id}`,
-    });
-    setActiveMedia(await fetchMeetingMedia(media.meetingId));
-    setFeedback('تم نشر الصورة في معرض «صور الاجتماع» العام بنجاح.');
+    setErrorMsg('');
+    try {
+      await saveMeetingMedia({ ...media, isPublic: true });
+      await publishToPublicGallery({
+        id: `pub_${media.id}`,
+        title: media.title,
+        album: 'اللقاءات الأسبوعية',
+        dateLabel: currentMeeting?.date || '',
+        url: media.url,
+        published: true,
+        publishedBy: profile.uid,
+        createdAt: new Date().toISOString(),
+      });
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: `نشر صورة من لقاء ${currentMeeting?.date || ''} إلى المعرض العام`,
+        targetCollection: 'publicGallery',
+        targetId: `pub_${media.id}`,
+      });
+      setActiveMedia(await fetchMeetingMedia(media.meetingId));
+      setFeedback('تم نشر الصورة في معرض «صور الاجتماع» العام بنجاح.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر نشر الصورة في المعرض العام.');
+    }
   };
 
   const handleDeleteMediaItem = async (media: MeetingMedia) => {
     if (!profile || !canDeleteMediaItem(media)) return;
-    await deleteMeetingMedia(media.id);
-    await logActivity({
-      actorId: profile.uid,
-      actorName: profile.fullName,
-      action: `حذف وسائط (${media.title})`,
-      targetCollection: 'meetingMedia',
-      targetId: media.id,
-    });
-    setActiveMedia(await fetchMeetingMedia(media.meetingId));
+    setErrorMsg('');
+    try {
+      await deleteMeetingMedia(media.id);
+      await logActivity({
+        actorId: profile.uid,
+        actorName: profile.fullName,
+        action: `حذف وسائط (${media.title})`,
+        targetCollection: 'meetingMedia',
+        targetId: media.id,
+      });
+      setActiveMedia(await fetchMeetingMedia(media.meetingId));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حذف المرفق.');
+    }
   };
 
   const pdfMedia = useMemo(
@@ -632,6 +726,19 @@ export function MeetingsManagerView({
         </div>
       )}
 
+      {errorMsg && (
+        <div role="alert" className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-center justify-between">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            className="cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Academic Year Selector Strip */}
       <div className="flex flex-wrap items-center gap-2">
         {visibleYears.map((yr) => {
@@ -641,7 +748,7 @@ export function MeetingsManagerView({
               <button
                 type="button"
                 onClick={() => setSelectedYearId(yr.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                className={`btn-ghost-lift px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
                   active
                     ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white border-[#6D1D3A] dark:border-[#9F1239]'
                     : 'bg-white dark:bg-[#140F1A] text-[#1A1419] dark:text-[#F8F5F2] border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A] dark:hover:border-amber-400'
@@ -654,7 +761,7 @@ export function MeetingsManagerView({
                   type="button"
                   onClick={() => handleToggleArchiveYear(yr)}
                   title={yr.archived ? 'إلغاء الأرشفة' : 'أرشفة السنة'}
-                  className="p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] bg-white dark:bg-[#140F1A] text-[#5C5057] dark:text-[#B5A7B0] hover:text-[#6D1D3A] dark:hover:text-amber-300 cursor-pointer"
+                  className="btn-ghost-lift p-2 rounded-xl border border-[#E5DDD5] dark:border-[#2C2033] bg-white dark:bg-[#140F1A] text-[#5C5057] dark:text-[#B5A7B0] hover:text-[#6D1D3A] dark:hover:text-amber-300 cursor-pointer"
                 >
                   <Archive className="w-3.5 h-3.5" />
                 </button>
@@ -671,60 +778,103 @@ export function MeetingsManagerView({
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Fridays Calendar List */}
+          {/* Fridays / Published Meetings List */}
           <div className="lg:col-span-4 bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] rounded-2xl overflow-hidden">
             <div className="p-4 border-b border-[#E5DDD5] dark:border-[#2C2033] flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-bold text-[#1A1419] dark:text-[#F8F5F2]">
-                  اجتماعات يوم الجمعة ({selectedYear.label})
+                  {canCreate || canEdit
+                    ? `اجتماعات يوم الجمعة (${selectedYear.label})`
+                    : `اللقاءات المنشورة (${selectedYear.label})`}
                 </h2>
                 <p className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0] font-mono-num">
-                  {fridaysInYear.length} جمعة فعلية في العام
+                  {canCreate || canEdit
+                    ? `${fridaysInYear.length} جمعة فعلية في العام`
+                    : `${publishedMeetingsSorted.length} لقاءات منشورة`}
                 </p>
               </div>
               <Calendar className="w-4 h-4 text-[#B45309] dark:text-[#FBBF24]" />
             </div>
 
             <div className="max-h-[600px] overflow-y-auto divide-y divide-[#E5DDD5] dark:divide-[#2C2033]">
-              {fridaysInYear.map((friday) => {
-                const rec = meetingByDate.get(friday);
-                const selected = selectedFriday === friday;
-                return (
-                  <button
-                    key={friday}
-                    type="button"
-                    onClick={() => setSelectedFriday(friday)}
-                    className={`w-full text-right p-3.5 transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                      selected
-                        ? 'bg-[#FAF2EC] dark:bg-[#24192E]'
-                        : 'hover:bg-[#FAF8F5] dark:hover:bg-[#24192E]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#1A1419] dark:text-[#F8F5F2] truncate">
-                        {rec ? rec.lessonTitle : formatArabicDate(friday)}
-                      </div>
-                      <div className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0] font-mono-num mt-0.5 flex items-center gap-2">
-                        <span>{friday}</span>
-                        {rec?.speakerName && (
-                          <span className="font-sans text-[#6D1D3A] dark:text-amber-300 truncate">
-                            · {rec.speakerName}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold shrink-0 ${
-                        rec
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-[#7A6A73]'
+              {canCreate || canEdit ? (
+                fridaysInYear.map((friday) => {
+                  const rec = meetingByDate.get(friday);
+                  const selected = selectedFriday === friday;
+                  return (
+                    <button
+                      key={friday}
+                      type="button"
+                      onClick={() => setSelectedFriday(friday)}
+                      className={`w-full text-right p-3.5 transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                        selected
+                          ? 'bg-[#FAF2EC] dark:bg-[#24192E]'
+                          : 'hover:bg-[#FAF8F5] dark:hover:bg-[#24192E]'
                       }`}
                     >
-                      {rec ? 'مسجل' : canCreate ? 'إنشاء' : 'فارغ'}
-                    </span>
-                  </button>
-                );
-              })}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#1A1419] dark:text-[#F8F5F2] truncate">
+                          {rec ? rec.lessonTitle : formatArabicDate(friday)}
+                        </div>
+                        <div className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0] font-mono-num mt-0.5 flex items-center gap-2">
+                          <span>{friday}</span>
+                          {rec?.speakerName && (
+                            <span className="font-sans text-[#6D1D3A] dark:text-amber-300 truncate">
+                              · {rec.speakerName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold shrink-0 ${
+                          rec
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-[#7A6A73]'
+                        }`}
+                      >
+                        {rec ? 'مسجل' : 'إنشاء'}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : publishedMeetingsSorted.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#5C5057] dark:text-[#B5A7B0]">
+                  لم يتم نشر لقاءات في هذه السنة الدراسية بعد.
+                </div>
+              ) : (
+                publishedMeetingsSorted.map((rec) => {
+                  const selected = selectedFriday === rec.date;
+                  return (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => setSelectedFriday(rec.date)}
+                      className={`w-full text-right p-3.5 transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                        selected
+                          ? 'bg-[#FAF2EC] dark:bg-[#24192E]'
+                          : 'hover:bg-[#FAF8F5] dark:hover:bg-[#24192E]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#1A1419] dark:text-[#F8F5F2] truncate">
+                          {rec.lessonTitle}
+                        </div>
+                        <div className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0] font-mono-num mt-0.5 flex items-center gap-2">
+                          <span>{rec.date}</span>
+                          {rec.speakerName && (
+                            <span className="font-sans text-[#6D1D3A] dark:text-amber-300 truncate">
+                              · {rec.speakerName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                        منشور
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
@@ -732,7 +882,9 @@ export function MeetingsManagerView({
           <div className="lg:col-span-8 bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] rounded-2xl p-6">
             {!selectedFriday ? (
               <div className="py-20 text-center text-sm text-[#5C5057] dark:text-[#B5A7B0]">
-                اختر أي يوم جمعة من القائمة لعرض تفاصيل الدرس والصور والـ PDF والفيديو أو إنشاء لقاء جديد.
+                {canCreate || canEdit
+                  ? 'اختر أي يوم جمعة من القائمة لعرض تفاصيل الدرس والصور والـ PDF والفيديو أو إنشاء لقاء جديد.'
+                  : 'اختر أي لقاء منشور من القائمة لعرض الدرس الروحي والمرفقات.'}
               </div>
             ) : (
               <div className="space-y-6">
@@ -754,7 +906,7 @@ export function MeetingsManagerView({
                       <button
                         type="button"
                         onClick={() => setIsEditingMeeting((v) => !v)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-xs font-bold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] transition-colors cursor-pointer"
+                        className="btn-ghost-lift inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-xs font-bold text-[#6D1D3A] dark:text-amber-400 hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>
@@ -769,8 +921,8 @@ export function MeetingsManagerView({
                     {currentMeeting && canDeleteMeeting && (
                       <button
                         type="button"
-                        onClick={handleDeleteMeeting}
-                        className="p-2 rounded-xl border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        onClick={() => setConfirmDeleteMeeting(true)}
+                        className="btn-ghost-lift p-2 rounded-xl border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                         title="حذف سجل اللقاء"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -831,13 +983,13 @@ export function MeetingsManagerView({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#1A1419] dark:text-[#E5DDD5] mb-1">
-                          المكان / القاعة
+                          المكان
                         </label>
                         <input
                           type="text"
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
-                          placeholder="مثال: قاعة أم النور / المسرح"
+                          placeholder="كنيسة الأمير"
                           className="w-full px-3.5 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] bg-[#FAF8F5] dark:bg-[#1B1422] text-xs text-[#1A1419] dark:text-[#F8F5F2]"
                         />
                       </div>
@@ -1108,7 +1260,7 @@ export function MeetingsManagerView({
                       <button
                         type="submit"
                         disabled={savingForm}
-                        className="px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] disabled:opacity-60 dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold transition-colors cursor-pointer"
+                        className="btn-luxury px-6 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] disabled:opacity-60 dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold cursor-pointer"
                       >
                         {savingForm
                           ? 'جاري الحفظ...'
@@ -1181,6 +1333,157 @@ export function MeetingsManagerView({
                               </div>
                             </div>
                           </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Weekly Meeting Attendance Dashboard (Secretary & Approved Servants) */}
+                    {canViewAttendanceSummary && (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-[#FAF8F5] dark:bg-[#1B1422] border border-[#E5DDD5] dark:border-[#2C2033] space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Users className="w-4 h-4 text-[#6D1D3A] dark:text-amber-400" />
+                            <h3 className="text-xs sm:text-sm font-bold text-[#1A1419] dark:text-[#F8F5F2]">
+                              لوحة حضور وغياب هذا اللقاء الأسبوعي
+                            </h3>
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                              currentMeeting.attendanceFinalized
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {currentMeeting.attendanceFinalized
+                              ? 'تم اعتماد الحضور'
+                              : 'بانتظار تسجيل/اعتماد الحضور'}
+                          </span>
+                        </div>
+
+                        {loadingMeetingAttendance ? (
+                          <div className="h-16 rounded-xl bg-[#EFE8E0] dark:bg-[#24192E] animate-pulse" />
+                        ) : attendanceSummary.recordedTotal === 0 ? (
+                          <p className="text-xs text-[#5C5057] dark:text-[#B5A7B0]">
+                            لم يتم تسجيل حضور أو غياب لهذا اللقاء بعد من تبويب «الحضور والافتقاد».
+                          </p>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                              <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033]">
+                                <div className="flex items-center justify-between text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                  <span>إجمالي الحضور</span>
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                </div>
+                                <div className="text-xl font-bold font-mono-num text-emerald-700 dark:text-emerald-400 mt-1">
+                                  {attendanceSummary.presentRecords.length}
+                                </div>
+                              </div>
+
+                              <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033]">
+                                <div className="flex items-center justify-between text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                  <span>إجمالي الغياب</span>
+                                  <UserX className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                                </div>
+                                <div className="text-xl font-bold font-mono-num text-rose-700 dark:text-rose-400 mt-1">
+                                  {attendanceSummary.absentRecords.length}
+                                </div>
+                              </div>
+
+                              <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033]">
+                                <div className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                  نسبة الحضور
+                                </div>
+                                <div className="text-xl font-bold font-mono-num text-[#6D1D3A] dark:text-amber-400 mt-1">
+                                  {attendanceSummary.rate}%
+                                </div>
+                              </div>
+
+                              <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033]">
+                                <div className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                  إجمالي المسجلين
+                                </div>
+                                <div className="text-xl font-bold font-mono-num text-[#1A1419] dark:text-[#F8F5F2] mt-1">
+                                  {attendanceSummary.recordedTotal}
+                                  {attendanceSummary.approvedMembersCount > 0 && (
+                                    <span className="text-xs font-normal text-[#5C5057] dark:text-[#B5A7B0]">
+                                      {' '}
+                                      / {attendanceSummary.approvedMembersCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="h-2.5 rounded-full bg-[#E9E0D7] dark:bg-[#2A1E35] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300"
+                                  style={{ width: `${attendanceSummary.rate}%` }}
+                                />
+                              </div>
+
+                              <div className="flex items-center justify-between pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAttendanceBreakdown((v) => !v)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6D1D3A] dark:text-amber-400 hover:underline cursor-pointer"
+                                >
+                                  {showAttendanceBreakdown ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {showAttendanceBreakdown
+                                      ? 'إخفاء قائمة الحاضرين والغائبين'
+                                      : 'عرض قائمة الحضور والغياب بالتفصيل'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {showAttendanceBreakdown && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E5DDD5] dark:border-[#2C2033]">
+                                <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-emerald-200/70 dark:border-emerald-900/50">
+                                  <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 mb-2">
+                                    الحاضرون ({attendanceSummary.presentRecords.length})
+                                  </div>
+                                  {attendanceSummary.presentRecords.length === 0 ? (
+                                    <p className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                      لا يوجد حاضرون مسجلون.
+                                    </p>
+                                  ) : (
+                                    <ul className="space-y-1 max-h-40 overflow-y-auto text-xs text-[#1A1419] dark:text-[#E5DDD5]">
+                                      {attendanceSummary.presentRecords.map((r) => (
+                                        <li key={r.id} className="truncate">
+                                          • {r.memberName || r.memberId}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+
+                                <div className="p-3 rounded-xl bg-white dark:bg-[#140F1A] border border-rose-200/70 dark:border-rose-900/50">
+                                  <div className="text-xs font-bold text-rose-700 dark:text-rose-400 mb-2">
+                                    الغائبون ({attendanceSummary.absentRecords.length})
+                                  </div>
+                                  {attendanceSummary.absentRecords.length === 0 ? (
+                                    <p className="text-[11px] text-[#5C5057] dark:text-[#B5A7B0]">
+                                      لا يوجد غياب مسجل في هذا اللقاء.
+                                    </p>
+                                  ) : (
+                                    <ul className="space-y-1 max-h-40 overflow-y-auto text-xs text-[#1A1419] dark:text-[#E5DDD5]">
+                                      {attendanceSummary.absentRecords.map((r) => (
+                                        <li key={r.id} className="truncate">
+                                          • {r.memberName || r.memberId}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -1709,6 +2012,45 @@ export function MeetingsManagerView({
                 className="w-full h-full border-0"
               />
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Delete Meeting Confirmation Modal */}
+      {confirmDeleteMeeting && currentMeeting && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تأكيد حذف سجل اللقاء"
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h2 className="text-base font-bold text-[#1A1419] dark:text-[#F8F5F2]">
+              تأكيد حذف اللقاء
+            </h2>
+            <p className="text-xs text-[#5C5057] dark:text-[#B5A7B0] leading-relaxed">
+              هل تريد حذف سجل لقاء{' '}
+              <span className="font-bold text-[#6D1D3A] dark:text-amber-300">
+                {currentMeeting.lessonTitle}
+              </span>{' '}
+              بتاريخ {currentMeeting.date}؟
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteMeeting(false)}
+                className="px-4 py-2 rounded-xl border border-[#DFD5CA] dark:border-[#382843] text-xs font-semibold text-[#1A1419] dark:text-[#F8F5F2] cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteMeeting}
+                className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                تأكيد الحذف
+              </button>
+            </div>
           </div>
         </div>
       )}

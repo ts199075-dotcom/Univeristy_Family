@@ -8,6 +8,7 @@ import {
 } from '../../types/domain';
 import { useAuth } from '../../contexts/AuthContext';
 import { formatArabicDate, getFridaysInRange } from '../../utils/fridays';
+import { getCairoDateParts } from '../../utils/birthdayLogic';
 import { evaluateConsecutiveAbsences } from '../../utils/attendanceLogic';
 import {
   fetchAttendanceByMember,
@@ -37,6 +38,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (!selectedYearId && years.length > 0) {
@@ -56,7 +58,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
 
   useEffect(() => {
     if (fridays.length > 0 && !fridays.includes(selectedFriday)) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getCairoDateParts().dateStr;
       const closestPast = [...fridays].reverse().find((f) => f <= today) || fridays[0];
       setSelectedFriday(closestPast);
     }
@@ -64,19 +66,25 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
 
   const loadYearData = async (yId: string) => {
     if (!yId) return;
-    const [mList, aList] = await Promise.all([
-      fetchMeetingsByYear(yId),
-      fetchAttendanceByYear(yId),
-    ]);
-    setYearMeetings(mList);
-    setYearRecords(aList);
+    try {
+      const [mList, aList] = await Promise.all([
+        fetchMeetingsByYear(yId),
+        fetchAttendanceByYear(yId),
+      ]);
+      setYearMeetings(mList);
+      setYearRecords(aList);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر تحميل بيانات الحضور.');
+    }
   };
 
   useEffect(() => {
     if (canManage && selectedYearId) {
       loadYearData(selectedYearId);
     } else if (profile) {
-      fetchAttendanceByMember(profile.uid).then(setMyRecords);
+      fetchAttendanceByMember(profile.uid)
+        .then(setMyRecords)
+        .catch(() => setMyRecords([]));
     }
   }, [canManage, selectedYearId, profile]);
 
@@ -115,6 +123,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
     if (!profile || !selectedYear || !selectedFriday) return;
     setSaving(true);
     setFeedback('');
+    setErrorMsg('');
     try {
       const existingMeeting = yearMeetings.find((m) => m.date === selectedFriday);
       const now = new Date().toISOString();
@@ -156,6 +165,12 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
       );
       await loadYearData(selectedYear.id);
       await onRefreshGlobal();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `تعذر حفظ سجل الحضور: ${err.message}`
+          : 'حدث خطأ أثناء حفظ سجل الحضور.'
+      );
     } finally {
       setSaving(false);
     }
@@ -260,7 +275,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
           <button
             type="button"
             onClick={() => setTab('take')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`btn-ghost-lift px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
               tab === 'take'
                 ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white'
                 : 'text-[#5C5057] dark:text-[#B5A7B0] hover:text-[#1A1419] dark:hover:text-white'
@@ -271,7 +286,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
           <button
             type="button"
             onClick={() => setTab('members')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`btn-ghost-lift px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
               tab === 'members'
                 ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white'
                 : 'text-[#5C5057] dark:text-[#B5A7B0] hover:text-[#1A1419] dark:hover:text-white'
@@ -282,7 +297,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
           <button
             type="button"
             onClick={() => setTab('meetings')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            className={`btn-ghost-lift px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer ${
               tab === 'meetings'
                 ? 'bg-[#6D1D3A] dark:bg-[#9F1239] text-white'
                 : 'text-[#5C5057] dark:text-[#B5A7B0] hover:text-[#1A1419] dark:hover:text-white'
@@ -297,6 +312,15 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
         <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100 flex items-center justify-between">
           <span>{feedback}</span>
           <button type="button" onClick={() => setFeedback('')} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-center justify-between">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -371,7 +395,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
                   targetMembers.forEach((m) => (all[m.uid] = true));
                   setDraftPresentMap(all);
                 }}
-                className="px-3 py-1.5 rounded-lg border border-[#DFD5CA] dark:border-[#382843] text-xs font-semibold text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] cursor-pointer"
+                className="btn-ghost-lift px-3 py-1.5 rounded-lg border border-[#DFD5CA] dark:border-[#382843] text-xs font-semibold text-[#1A1419] dark:text-[#F8F5F2] hover:bg-[#F2ECE6] dark:hover:bg-[#2D1E38] cursor-pointer"
               >
                 تحديد الكل حاضر
               </button>
@@ -379,7 +403,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
                 type="button"
                 disabled={saving || targetMembers.length === 0 || !selectedFriday}
                 onClick={handleSaveAttendance}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold disabled:opacity-60 transition-colors cursor-pointer"
+                className="btn-luxury inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#6D1D3A] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
               >
                 <UserCheck className="w-4 h-4" />
                 <span>{saving ? 'جاري الحفظ...' : 'حفظ الحضور النهائي'}</span>
@@ -414,7 +438,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
                         onClick={() =>
                           setDraftPresentMap((prev) => ({ ...prev, [m.uid]: true }))
                         }
-                        className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        className={`btn-ghost-lift inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
                           isPresent
                             ? 'bg-emerald-700 text-white border-emerald-700'
                             : 'bg-white dark:bg-[#1B1422] text-[#5C5057] dark:text-[#B5A7B0] border-[#DFD5CA] dark:border-[#382843]'
@@ -428,7 +452,7 @@ export function AttendanceView({ users, years, onRefreshGlobal }: AttendanceView
                         onClick={() =>
                           setDraftPresentMap((prev) => ({ ...prev, [m.uid]: false }))
                         }
-                        className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                        className={`btn-ghost-lift inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
                           !isPresent
                             ? 'bg-red-700 text-white border-red-700'
                             : 'bg-white dark:bg-[#1B1422] text-[#5C5057] dark:text-[#B5A7B0] border-[#DFD5CA] dark:border-[#382843]'

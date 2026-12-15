@@ -63,6 +63,7 @@ export function LandingPage({
   isAuthenticated,
 }: LandingPageProps) {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
 
   return (
     <div
@@ -74,12 +75,12 @@ export function LandingPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="#home"
-            className="flex items-center gap-2.5 font-display-ar text-lg font-extrabold tracking-tight text-[#6D1D3A] dark:text-amber-300 whitespace-nowrap shrink-0"
+            className="group flex items-center gap-2.5 font-display-ar text-lg font-extrabold tracking-tight text-[#6D1D3A] dark:text-amber-300 whitespace-nowrap shrink-0"
           >
             <img
               src="/icon.svg"
               alt="شعار أسرة الجامعة"
-              className="w-8 h-8 rounded-lg shadow-sm"
+              className="w-8 h-8 rounded-lg shadow-sm transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3"
             />
             <span>أسرة الجامعة</span>
           </a>
@@ -90,25 +91,25 @@ export function LandingPage({
           >
             <a
               href="#home"
-              className="hover:text-[#6D1D3A] dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              className="nav-link-underline hover:text-[#6D1D3A] dark:hover:text-amber-300 whitespace-nowrap shrink-0"
             >
               الرئيسية
             </a>
             <a
               href="#about"
-              className="hover:text-[#6D1D3A] dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              className="nav-link-underline hover:text-[#6D1D3A] dark:hover:text-amber-300 whitespace-nowrap shrink-0"
             >
               عن الخدمة
             </a>
             <a
               href="#meetings-preview"
-              className="hover:text-[#6D1D3A] dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              className="nav-link-underline hover:text-[#6D1D3A] dark:hover:text-amber-300 whitespace-nowrap shrink-0"
             >
               لقاءاتنا
             </a>
             <a
               href="#gallery"
-              className="hover:text-[#6D1D3A] dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+              className="nav-link-underline hover:text-[#6D1D3A] dark:hover:text-amber-300 whitespace-nowrap shrink-0"
             >
               صور الاجتماع
             </a>
@@ -121,7 +122,7 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={onEnterPortal}
-                className="px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-luxury px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 لوحة الأسرة
               </button>
@@ -129,7 +130,7 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={() => onNavigateAuth('login')}
-                className="px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-luxury px-4 py-2 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 دخول الأسرة
               </button>
@@ -196,33 +197,33 @@ export function LandingPage({
                 <button
                   type="button"
                   onClick={onEnterPortal}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+                  className="btn-luxury group inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold cursor-pointer whitespace-nowrap shadow-lg"
                 >
                   <span>دخول بيت الأسرة</span>
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-1" />
                 </button>
               ) : (
                 <>
                   <button
                     type="button"
                     onClick={() => onNavigateAuth('login')}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#9F1239] hover:bg-[#BE123C] border border-rose-400/30 text-white text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+                    className="btn-luxury group inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#9F1239] hover:bg-[#BE123C] border border-rose-400/30 text-white text-sm font-bold cursor-pointer whitespace-nowrap shadow-lg"
                   >
-                    <LogIn className="w-4 h-4" />
+                    <LogIn className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
                     <span>تسجيل الدخول</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onNavigateAuth('register_member')}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap shadow-lg"
+                    className="btn-luxury group inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold cursor-pointer whitespace-nowrap shadow-lg"
                   >
-                    <UserPlus className="w-4 h-4" />
+                    <UserPlus className="w-4 h-4 transition-transform duration-200 group-hover:scale-110" />
                     <span>انضم إلينا</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onNavigateAuth('register_servant')}
-                    className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-black/50 hover:bg-black/70 border border-white/25 text-amber-200 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    className="btn-ghost-lift inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-black/50 hover:bg-black/70 border border-white/25 hover:border-amber-300/50 text-amber-200 text-sm font-semibold cursor-pointer whitespace-nowrap"
                   >
                     <span>تقديم كخادم</span>
                   </button>
@@ -293,20 +294,20 @@ export function LandingPage({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="p-4 rounded-2xl bg-white/6 border border-amber-300/20">
-                <Calendar className="w-5 h-5 text-amber-300 mb-2" />
+              <div className="card-elevated group p-4 rounded-2xl bg-white/6 hover:bg-white/10 border border-amber-300/20 hover:border-amber-300/45">
+                <Calendar className="w-5 h-5 text-amber-300 mb-2 transition-transform duration-200 group-hover:scale-110" />
                 <div className="text-xs text-rose-100/75">يوم الاجتماع</div>
                 <div className="text-sm font-bold text-white mt-0.5">كل يوم جمعة</div>
               </div>
-              <div className="p-4 rounded-2xl bg-white/6 border border-amber-300/20">
-                <Clock className="w-5 h-5 text-amber-300 mb-2" />
+              <div className="card-elevated group p-4 rounded-2xl bg-white/6 hover:bg-white/10 border border-amber-300/20 hover:border-amber-300/45">
+                <Clock className="w-5 h-5 text-amber-300 mb-2 transition-transform duration-200 group-hover:scale-110" />
                 <div className="text-xs text-rose-100/75">الميعاد</div>
                 <div className="text-sm font-bold text-white mt-0.5">الساعة ٦:٠٠ مساءً</div>
               </div>
-              <div className="p-4 rounded-2xl bg-white/6 border border-amber-300/20">
-                <MapPin className="w-5 h-5 text-amber-300 mb-2" />
+              <div className="card-elevated group p-4 rounded-2xl bg-white/6 hover:bg-white/10 border border-amber-300/20 hover:border-amber-300/45">
+                <MapPin className="w-5 h-5 text-amber-300 mb-2 transition-transform duration-200 group-hover:scale-110" />
                 <div className="text-xs text-rose-100/75">المكان</div>
-                <div className="text-sm font-bold text-white mt-0.5">قاعة أسرة الجامعة بالكنيسة</div>
+                <div className="text-sm font-bold text-white mt-0.5">كنيسة الأمير</div>
               </div>
             </div>
           </motion.div>
@@ -370,15 +371,15 @@ export function LandingPage({
                     initial={{ opacity: 0, y: 8 }}
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.2 }}
-                    transition={{ duration: 0.22 }}
-                    className={`p-6 sm:p-7 border-[#EAE2D8] dark:border-[#251A2B] hover:bg-[#FAF4EE] dark:hover:bg-[#1D1526] transition-colors ${
+                    transition={{ duration: 0.22, delay: idx * 0.04 }}
+                    className={`group p-6 sm:p-7 border-[#EAE2D8] dark:border-[#251A2B] hover:bg-[#FAF4EE] dark:hover:bg-[#1D1526] transition-colors duration-200 ${
                       idx % 2 === 0 ? 'sm:border-l' : ''
                     } ${idx < 4 ? 'sm:border-b' : ''}`}
                   >
-                    <div className="font-mono-num text-xs font-bold text-[#6D1D3A] dark:text-amber-400 mb-2">
+                    <div className="font-mono-num text-xs font-bold text-[#6D1D3A] dark:text-amber-400 mb-2 transition-transform duration-200 group-hover:-translate-x-0.5">
                       {pillar.num}
                     </div>
-                    <h4 className="font-display-ar text-base font-bold text-[#1A1419] dark:text-[#F8F5F2] mb-1.5">
+                    <h4 className="font-display-ar text-base font-bold text-[#1A1419] dark:text-[#F8F5F2] mb-1.5 group-hover:text-[#6D1D3A] dark:group-hover:text-amber-300 transition-colors">
                       {pillar.title}
                     </h4>
                     <p className="text-sm text-[#5C5057] dark:text-stone-400 leading-relaxed">
@@ -410,18 +411,18 @@ export function LandingPage({
             <button
               type="button"
               onClick={() => onNavigateAuth('login')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap self-start"
+              className="btn-luxury group inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#6D1D3A] hover:bg-[#56152D] dark:bg-[#9F1239] dark:hover:bg-[#BE123C] text-white text-sm font-semibold cursor-pointer whitespace-nowrap self-start"
             >
               <span>تسجيل الدخول لأرشيف اللقاءات</span>
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-1" />
             </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <div className="lg:col-span-7 rounded-3xl overflow-hidden bg-gradient-to-br from-[#58142E] via-[#3A0E21] to-[#160912] text-white border border-amber-400/20 grid grid-cols-1 sm:grid-cols-12">
+            <div className="card-elevated group lg:col-span-7 rounded-3xl overflow-hidden bg-gradient-to-br from-[#58142E] via-[#3A0E21] to-[#160912] text-white border border-amber-400/20 grid grid-cols-1 sm:grid-cols-12">
               <div className="sm:col-span-7 p-7 sm:p-8 flex flex-col justify-between">
                 <div>
-                  <Calendar className="w-6 h-6 text-amber-300 mb-4" />
+                  <Calendar className="w-6 h-6 text-amber-300 mb-4 transition-transform duration-200 group-hover:scale-110" />
                   <h3 className="font-display-ar text-2xl font-bold mb-3">
                     موعد الاجتماع الأسبوعي كل جمعة الساعة ٦ مساءً
                   </h3>
@@ -433,20 +434,28 @@ export function LandingPage({
                   مفتوح لشباب الجامعة والخريجين · كل جمعة الساعة ٦ مساءً
                 </div>
               </div>
-              <div className="sm:col-span-5 min-h-[220px] relative">
-                <img
-                  src="/assets/aistudio/image_959af38a.png"
-                  alt="لقاء أسرة الجامعة الأسبوعي بالكنيسة"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center"
-                />
+              <div className="sm:col-span-5 min-h-[220px] relative overflow-hidden bg-[#2A0B18]">
+                {previewImgFailed ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#4D1027] to-[#1A0710] text-amber-200">
+                    <Calendar className="w-9 h-9 mb-2 opacity-80" />
+                    <span className="text-xs font-bold">لقاءات أسرة الجامعة</span>
+                  </div>
+                ) : (
+                  <img
+                    src="/assets/aistudio/image_959af38a.png"
+                    alt="لقاء أسرة الجامعة الأسبوعي بالكنيسة"
+                    referrerPolicy="no-referrer"
+                    onError={() => setPreviewImgFailed(true)}
+                    className="w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.04]"
+                  />
+                )}
               </div>
             </div>
 
             <div className="lg:col-span-5 flex flex-col gap-5">
-              <div className="flex-1 p-7 rounded-3xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex flex-col justify-between">
+              <div className="card-elevated group flex-1 p-7 rounded-3xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/40 dark:hover:border-amber-400/35 flex flex-col justify-between">
                 <div>
-                  <BookOpen className="w-5 h-5 text-[#6D1D3A] dark:text-amber-400 mb-3" />
+                  <BookOpen className="w-5 h-5 text-[#6D1D3A] dark:text-amber-400 mb-3 transition-transform duration-200 group-hover:scale-110" />
                   <h3 className="font-display-ar text-lg font-bold text-[#1A1419] dark:text-[#F8F5F2] mb-1.5">
                     دراسات وموضوعات متخصصة
                   </h3>
@@ -456,9 +465,9 @@ export function LandingPage({
                 </div>
               </div>
 
-              <div className="flex-1 p-7 rounded-3xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] flex flex-col justify-between">
+              <div className="card-elevated group flex-1 p-7 rounded-3xl bg-white dark:bg-[#140F1A] border border-[#E5DDD5] dark:border-[#2C2033] hover:border-[#6D1D3A]/40 dark:hover:border-amber-400/35 flex flex-col justify-between">
                 <div>
-                  <Users className="w-5 h-5 text-amber-600 dark:text-amber-400 mb-3" />
+                  <Users className="w-5 h-5 text-amber-600 dark:text-amber-400 mb-3 transition-transform duration-200 group-hover:scale-110" />
                   <h3 className="font-display-ar text-lg font-bold text-[#1A1419] dark:text-[#F8F5F2] mb-1.5">
                     رعاية ومتابعة الأسرة
                   </h3>
@@ -489,14 +498,14 @@ export function LandingPage({
             <button
               type="button"
               onClick={() => onNavigateAuth('register_member')}
-              className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold transition-colors cursor-pointer whitespace-nowrap"
+              className="btn-luxury px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1A0A12] text-sm font-extrabold cursor-pointer whitespace-nowrap"
             >
               تسجيل كطالب جامعة أو خريج
             </button>
             <button
               type="button"
               onClick={() => onNavigateAuth('register_servant')}
-              className="px-6 py-3 rounded-xl bg-white/10 border border-amber-300/35 text-amber-100 text-sm font-semibold hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap"
+              className="btn-ghost-lift px-6 py-3 rounded-xl bg-white/10 border border-amber-300/35 hover:border-amber-300/60 text-amber-100 text-sm font-semibold hover:bg-white/20 cursor-pointer whitespace-nowrap"
             >
               تقديم طلب كخادم
             </button>
@@ -512,13 +521,13 @@ export function LandingPage({
             <span>أسرة الجامعة — كنيسة رئيس الملائكة الجليل ميخائيل والأمير تادرس الشطبي</span>
           </div>
           <div className="flex items-center gap-5">
-            <a href="#home" className="hover:text-amber-300 transition-colors">
+            <a href="#home" className="nav-link-underline hover:text-amber-300">
               الرئيسية
             </a>
-            <a href="#about" className="hover:text-amber-300 transition-colors">
+            <a href="#about" className="nav-link-underline hover:text-amber-300">
               عن الخدمة
             </a>
-            <a href="#gallery" className="hover:text-amber-300 transition-colors">
+            <a href="#gallery" className="nav-link-underline hover:text-amber-300">
               صور الاجتماع
             </a>
           </div>
